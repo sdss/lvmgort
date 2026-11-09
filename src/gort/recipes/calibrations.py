@@ -159,15 +159,14 @@ class QuickCals(BaseRecipe):
             tel_status = await telescope.status()
             ra = tel_status["ra_j2000_hours"] * 15.0
             dec = tel_status["dec_j2000_degs"]
-            tel_headers.update(
-                {
-                    f"PO{tel_name}RA": round(ra, 6),
-                    f"PO{tel_name}DE": round(dec, 6),
-                    f"PO{tel_name}PA": round(pa, 4)
-                    if pa is not None and tel_name != "SPEC"
-                    else None,
-                }
-            )
+            if tel_name != "SPEC":
+                tel_headers.update(
+                    {
+                        f"PO{tel_name}RA": round(ra, 6),
+                        f"PO{tel_name}DE": round(dec, 6),
+                        f"PO{tel_name}PA": round(pa, 4) if pa is not None else None,
+                    }
+                )
 
         for exp_time in [10, 50]:
             await self.gort.specs.expose(
