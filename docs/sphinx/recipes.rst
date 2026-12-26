@@ -32,7 +32,7 @@ A list of available recipes can be retrieved as ::
 
     >>> from gort.recipes import recipes
     >>> recipes
-    {'calibration': gort.recipes.calibration.CalibrationRecipe,
+    {'quick_cals': gort.recipes.calibrations.QuickCals,
      'startup': gort.recipes.operations.StartupRecipe,
      'shutdown': gort.recipes.operations.ShutdownRecipe
      ...

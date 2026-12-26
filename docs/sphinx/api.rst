@@ -76,7 +76,7 @@ Recipes
    :members:
    :show-inheritance:
 
-.. automodule:: gort.recipes.calibration
+.. automodule:: gort.recipes.calibrations
    :members:
    :show-inheritance:
 

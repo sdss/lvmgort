@@ -21,4 +21,4 @@ RUN apt-get remove -y git && apt-get autoremove -y
 # Sync the project
 RUN cd lvmgort && uv sync --frozen --no-cache
 
-CMD ["/opt/lvmgort/.venv/bin/lvmgort", "overwatcher"]
+CMD ["/opt/lvmgort/.venv/bin/gort", "overwatcher", "start", "--debug"]

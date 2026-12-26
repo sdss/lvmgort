@@ -74,7 +74,7 @@ def get_random_sample(
 
         altaz = SkyCoord(altaz[altaz.alt.deg > 30])
 
-        altaz_array = numpy.array([altaz.alt.deg, altaz.az.deg], dtype=numpy.float64).T  # ty: ignore[unresolved-attribute]
+        altaz_array = numpy.array([altaz.alt.deg, altaz.az.deg], dtype=numpy.float64).T  # ty: ignore[missing-union-attribute]
 
         points = numpy.vstack((points, altaz_array))
 
@@ -234,8 +234,8 @@ async def pointing_model(
             )
         )
         icrs = altaz.transform_to("icrs")
-        ra = icrs.ra.deg  # ty: ignore[unresolved-attribute]
-        dec = icrs.dec.deg  # ty: ignore[unresolved-attribute]
+        ra = icrs.ra.deg  # ty: ignore[missing-union-attribute]
+        dec = icrs.dec.deg  # ty: ignore[missing-union-attribute]
 
         gort.log.info(f"({npoint + 1}/{n_points}): Going to {ra:.6f}, {dec:.6f}.")
 
