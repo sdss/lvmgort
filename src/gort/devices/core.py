@@ -59,7 +59,7 @@ class GortDeviceSet[GortDeviceType: "GortDevice"](dict[str, GortDeviceType]):
     def __init__(self, gort: Gort, data: dict[str, dict], **kwargs):
         self.gort = gort
 
-        _dict_data = {}
+        _dict_data: dict[str, Any] = {}
         for device_name, device_data in data.items():
             device_data_copy = device_data.copy()
             actor_name = device_data_copy.pop("actor")
@@ -113,9 +113,9 @@ class GortDeviceSet[GortDeviceType: "GortDevice"](dict[str, GortDeviceType]):
 
         if hasattr(method, "__self__"):
             # This is a bound method, so let's get the class method.
-            method = method.__func__  # ty: ignore[unresolved-attribute]
+            method = method.__func__  # ty: ignore[missing-attribute]
 
-        if not hasattr(self.__DEVICE_CLASS__, method.__name__):  # ty: ignore[unresolved-attribute]
+        if not hasattr(self.__DEVICE_CLASS__, method.__name__):  # ty: ignore[missing-union-attribute]
             raise GortError("Method does not belong to this class devices.")
 
         devices = self.values()

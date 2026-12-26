@@ -2,7 +2,7 @@
 
 ## Next release
 
-### 🔥 Breaking changes
+### 💥 Breaking changes
 
 * Require Python 3.12 or higher.
 
@@ -12,11 +12,20 @@
 
 ### 🔧 Fixed
 
+* [#56](https://github.com/sdss/lvmgort/pull/56):
+  * Fix the default command of the Docker image, which now starts the Overwatcher in the foreground.
+  * Fix the reference to `gort.recipes.calibrations` in the API documentation.
 * Fixed a bug that prevented sending the field PA to the guiders during acquisition.
 * Fixed a bug that would rerun a finished coroutine during shutdown.
 
 ### ⚙️ Engineering
 
+* [#56](https://github.com/sdss/lvmgort/pull/56):
+  * Add `AGENTS.md`.
+  * Require `ruff>=0.17.0` and `ty>=1.5.0`, fix the errors reported by the new versions, and type check against Python 3.12.
+  * Raise the minimum versions of the dependencies, and declare `aiormq`, `click`, `numpy`, `packaging`, `pyyaml`, and `strenum`, which are imported directly.
+  * Remove unused development dependencies `coverage`, `doc8`, and `rstcheck`. `typer` is only used by the scripts and is now a development dependency.
+  * Update the workflows: type check with `ty`, use the locked versions of `ruff` and the test dependencies, and create GitHub releases for pre-release versions.
 * Update the Ruff and ty configurations and fix all the issues reported by them.
 
 

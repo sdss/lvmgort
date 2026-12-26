@@ -512,12 +512,14 @@ class Tile(dict[str, Coordinates | list[Coordinates] | None]):
 
         if sky_coords is None:
             assert calibrators is not None
-            sky_coords = {}
-            sky_coords["skye"] = SkyCoordinates(*calibrators["sky_pos"][0])
-            sky_coords["skyw"] = SkyCoordinates(*calibrators["sky_pos"][1])
 
-            sky_coords["skye"].pk = calibrators["sky_pks"][0]
-            sky_coords["skyw"].pk = calibrators["sky_pks"][1]
+            skye = SkyCoordinates(*calibrators["sky_pos"][0])
+            skye.pk = calibrators["sky_pks"][0]
+
+            skyw = SkyCoordinates(*calibrators["sky_pos"][1])
+            skyw.pk = calibrators["sky_pks"][1]
+
+            sky_coords = {"skye": skye, "skyw": skyw}
 
         if spec_coords is None:
             assert calibrators is not None
