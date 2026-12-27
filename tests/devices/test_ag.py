@@ -261,6 +261,23 @@ class TestOffline:
         pings.add(SCI_EAST)
         assert await gort_client.ags.sci.check_camera()
 
+    async def test_alive(self, config: Any, gort_client: Gort) -> None:
+        """The offline cameras are not included even if they respond."""
+
+        alive = await gort_client.ags.list_alive_cameras()
+        assert alive == [cam for cam in ALL_CAMERAS if cam != "sci-east"]
+
+    def test_can_observe(self, config: Any, gort_client: Gort) -> None:
+        """The offline cameras are considered not working."""
+
+        assert gort_client.ags.can_observe([])
+        assert not gort_client.ags.can_observe(["sci-west"])
+
+    async def test_power_cycle(
+        self, config: Any, gort_client: Gort, power_cycles: SimulatedAPI
+    ) -> None:
+        assert await gort_client.ags.power_cycle()
+
     async def test_other_fails(
         self, config: Any, gort_client: Gort, pings: set[str]
     ) -> None:

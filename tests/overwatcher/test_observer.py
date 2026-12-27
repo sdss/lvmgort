@@ -20,7 +20,6 @@ from gort.exceptions import GortError, GortObserverError
 from gort.overwatcher.observer import CancelObserveLoopError
 from gort.overwatcher.transparency import TransparencyQuality
 
-from ..markers import bug
 from ..simulation import SentCommands, SimulatedLoop
 
 
@@ -32,6 +31,15 @@ if TYPE_CHECKING:
     from ..conftest import LogRecorder, Notifications
     from ..services import SimulatedDatabase, SimulatedRedis
     from ..simulation import Clock, SimulatedAPI, SimulatedLVM
+
+
+def set_offline(overwatcher: Overwatcher, ips: list[str]) -> None:
+    """Marks as offline the AG cameras with these IPs."""
+
+    for ag in overwatcher.gort.ags.values():
+        ag.offline_cameras = [
+            f"{ag.name}-{side}" for side, ip in ag.ips.items() if ip in ips
+        ]
 
 
 class Tiles(list):
@@ -450,6 +458,65 @@ class TestLoop:
         assert ready.troubleshooter.failed_cameras == set()
         assert tiles.kwargs["guide_telescopes"] is None
 
+    @pytest.mark.parametrize(
+        "offline,guide_telescopes",
+        [
+            (["10.8.38.111"], None),
+            (["10.8.38.113", "10.8.38.114"], ["sci", "skyw", "spec"]),
+        ],
+    )
+    async def test_offline_cameras(
+        self,
+        observing: None,
+        ready: Overwatcher,
+        tiles: Tiles,
+        pings: set[str],
+        api: SimulatedAPI,
+        clock: Clock,
+        offline: list[str],
+        guide_telescopes: list[str] | None,
+    ) -> None:
+        """Does not try to recover the cameras that are marked as offline."""
+
+        set_offline(ready, offline)
+        pings.update(offline)
+        await clock.advance(3000)
+
+        assert len(tiles) >= 3
+        assert ready.state.enabled
+        assert ready.observer.is_observing
+        assert api.requests.count("GET /macros/power_cycle_ag_cameras") == 0
+        assert tiles.kwargs["guide_telescopes"] == guide_telescopes
+
+    @pytest.mark.parametrize("responds", [True, False])
+    async def test_offline_camera_needed(
+        self,
+        observing: None,
+        ready: Overwatcher,
+        tiles: Tiles,
+        pings: set[str],
+        api: SimulatedAPI,
+        clock: Clock,
+        notifications: Notifications,
+        responds: bool,
+    ) -> None:
+        """Shuts down if it is not possible to observe without the offline cameras."""
+
+        set_offline(ready, ["10.8.38.117"])
+        if not responds:
+            pings.add("10.8.38.117")
+        await clock.advance(1200)
+
+        assert len(tiles) == 1
+        assert not ready.observer.is_observing
+        assert not ready.state.enabled
+        assert ready.state.shutdown_pending
+        assert notifications.matching(
+            "cannot observe without the AG cameras that are marked as offline: "
+            "spec-east."
+        )
+        assert api.requests.count("GET /macros/power_cycle_ag_cameras") == 0
+
     async def test_errored_specs(
         self,
         observing: None,
@@ -839,7 +906,6 @@ async def test_post_exposure(ready: Overwatcher) -> None:
     assert not await observer.post_exposure(True)
 
 
-@bug("sets exposure_completes, which is not used, instead of next_exposure_completes")
 async def test_next_exposure_completes(
     observing: None, ready: Overwatcher, clock: Clock
 ) -> None:

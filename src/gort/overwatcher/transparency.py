@@ -181,9 +181,9 @@ class TransparencyMonitorTask(OverwatcherModuleTask["TransparencyOverwatcher"]):
 
 
 class TransparencyOverwatcher(OverwatcherModule):
-    """Monitors alerts."""
+    """Monitors the transparency."""
 
-    name = "alerts"
+    name = "transparency"
 
     tasks: ClassVar[list[OverwatcherModuleTask]] = [TransparencyMonitorTask()]
 

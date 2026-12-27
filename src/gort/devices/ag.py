@@ -301,6 +301,8 @@ class AGSet(GortDeviceSet[AG]):
     def has_camera(self, telescope: str, failed: Collection[str]) -> bool:
         """Returns :obj:`True` if a telescope has at least one working camera.
 
+        The cameras marked as offline in the configuration are considered not working.
+
         Parameters
         ----------
         telescope
@@ -310,9 +312,12 @@ class AGSet(GortDeviceSet[AG]):
 
         """
 
+        ag = self[telescope]
+        not_working = {*failed, *ag.offline_cameras}
+
         return any(
-            ip is not None and f"{telescope}-{side}" not in failed
-            for side, ip in self[telescope].ips.items()
+            ip is not None and f"{telescope}-{side}" not in not_working
+            for side, ip in ag.ips.items()
         )
 
     def can_observe(self, failed: Collection[str]) -> bool:
@@ -339,6 +344,9 @@ class AGSet(GortDeviceSet[AG]):
 
         Currently when a camera has disconnected, the status command still reports
         it as "online", but it doesn't report its temperature or other parameters.
+
+        The cameras marked as offline in the configuration are not included, even if
+        they respond, for consistency with :obj:`.n_cameras`.
 
         """
 
@@ -367,8 +375,9 @@ class AGSet(GortDeviceSet[AG]):
             telescope = actor.split(".")[1]
             camera = reply.get("camera", None)
             state = reply.get("camera_state", None)
-            if camera and state:
-                cameras.append(f"{telescope}-{camera}")
+            name = f"{telescope}-{camera}"
+            if camera and state and name not in self[telescope].offline_cameras:
+                cameras.append(name)
 
         return cameras
 

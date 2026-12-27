@@ -18,8 +18,6 @@ import pytest
 from gort.exceptions import GortError
 from gort.overwatcher.transparency import TransparencyQuality
 
-from ..markers import bug
-
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -126,7 +124,6 @@ async def test_monitor_task(
     assert ready.transparency.get_quality_string("sci") == "GOOD"
 
 
-@bug("the name is the one of the alerts module")
 def test_name(overwatcher: Overwatcher) -> None:
     assert overwatcher.transparency.name == "transparency"
 

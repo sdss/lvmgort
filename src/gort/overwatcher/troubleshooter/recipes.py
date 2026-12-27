@@ -117,13 +117,14 @@ class AcquisitionFailedRecipe(TroubleshooterRecipe):
         return error_model.error_code == ErrorCode.ACQUISITION_FAILED
 
     def get_camera_ips(self):
-        """Returns the IPs of the AG cameras."""
+        """Returns the IPs of the AG cameras, except those marked as offline."""
 
         IPs: dict[str, str] = {}
         for ag in self.gort.ags.values():
             for cam, ip in ag.ips.items():
-                if ip is not None:
-                    IPs[f"{ag.name}-{cam}"] = ip
+                name = f"{ag.name}-{cam}"
+                if ip is not None and name not in ag.offline_cameras:
+                    IPs[name] = ip
 
         return IPs
 
@@ -163,9 +164,19 @@ class AcquisitionFailedRecipe(TroubleshooterRecipe):
         ------
         TroubleshooterCriticalError
             If the cameras cannot be recovered and it is not possible to observe
-            without them.
+            without them, or without the cameras marked as offline.
 
         """
+
+        # The offline cameras are not recovered, so check first if we need them.
+        if not self.gort.ags.can_observe([]):
+            offline = [
+                cam for ag in self.gort.ags.values() for cam in ag.offline_cameras
+            ]
+            raise TroubleshooterCriticalError(
+                "Cannot observe without the AG cameras that are marked as offline: "
+                f"{', '.join(offline)}."
+            )
 
         known = self.troubleshooter.failed_cameras
 

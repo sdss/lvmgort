@@ -17,8 +17,6 @@ import pytest
 from gort.enums import ErrorCode, Event
 from gort.tile import Tile
 
-from ..markers import bug
-
 
 if TYPE_CHECKING:
     from gort.overwatcher import Overwatcher
@@ -172,7 +170,6 @@ async def test_error_while_observing(
     }
 
 
-@bug("an error code that is not defined raises an error and it is not notified")
 async def test_unknown_error_code(
     monitor: None,
     observing: None,
@@ -183,4 +180,7 @@ async def test_unknown_error_code(
     events.publish(Event.ERROR, {"error": "It failed.", "error_code": 12345})
     await clock.advance(1)
 
-    assert len(notifications) == 1
+    prefix = "ERROR An error event was reported while observing tile 1234. "
+    assert notifications == [
+        f"{prefix}Error 0 (UNCATEGORISED_ERROR, unknown code 12345): it failed."
+    ]

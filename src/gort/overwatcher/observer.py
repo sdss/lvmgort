@@ -499,7 +499,7 @@ class ObserverOverwatcher(OverwatcherModule):
                     continue
 
             finally:
-                self.exposure_completes = 0
+                self.next_exposure_completes = 0
 
                 if self.is_cancelling:
                     try:
@@ -657,7 +657,8 @@ class ObserverOverwatcher(OverwatcherModule):
         # Forget the cameras that have recovered.
         self.overwatcher.troubleshooter.failed_cameras &= failed_cameras
 
-        if len(failed_cameras) > 0:
+        # If no cameras failed but we cannot observe, we need some of the offline ones.
+        if len(failed_cameras) > 0 or not self.gort.ags.can_observe(failed_cameras):
             self.log.error("Not all AG cameras work. Running troubleshooting recipe.")
             try:
                 await acq_failed_recipe._handle_disconnected_cameras()
@@ -713,7 +714,7 @@ class ObserverOverwatcher(OverwatcherModule):
 
             # If we reach twilight this will cause the overwatcher
             # to immediately stop observations.
-            self.exposure_completes = 0
+            self.next_exposure_completes = 0
 
             try:
                 await asyncio.wait_for(

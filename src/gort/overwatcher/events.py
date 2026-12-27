@@ -114,9 +114,14 @@ class MonitorEvents(OverwatcherModuleTask["EventsOverwatcher"]):
         error = error_payload.get("error", "unespecified error")
 
         code = error_payload.get("error_code", ErrorCode.UNCATEGORISED_ERROR)
-        error_code = ErrorCode(code)
+        try:
+            error_code = ErrorCode(code)
+            error_name = error_code.name
+        except ValueError:
+            error_code = ErrorCode.UNCATEGORISED_ERROR
+            error_name = f"{error_code.name}, unknown code {code!r}"
 
-        error_message = f"Error {error_code.value} ({error_code.name}): {decap(error)}"
+        error_message = f"Error {error_code.value} ({error_name}): {decap(error)}"
         if not error_message.endswith("."):
             error_message += "."
 
