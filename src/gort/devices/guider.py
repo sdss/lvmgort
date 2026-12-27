@@ -621,7 +621,8 @@ class GuiderSet(GortDeviceSet[Guider]):
         step_size: float = 0.5,
         steps: int = 7,
         exposure_time: float | None = None,
-    ):
+        telescopes: list[str] | None = None,
+    ) -> bool:
         """Focus all the telescopes.
 
         Parameters
@@ -642,11 +643,20 @@ class GuiderSet(GortDeviceSet[Guider]):
         exposure_time
             The exposure time for each step. If :obj:`None`, defaults to the
             configuration file ``ags.default_exposure_time`` value.
+        telescopes
+            The list of telescopes to focus. By default all of them.
+
+        Returns
+        -------
+        success
+            :obj:`True` if a valid focus was found for all the telescopes.
 
         """
 
         default_exposure_time: float = self.gort.config["ags"]["default_exposure_time"]
         exposure_time = exposure_time or default_exposure_time or 5.0
+
+        names = [name for name in self if telescopes is None or name in telescopes]
 
         self.write_to_log("Running focus sequence.", "info")
 
@@ -666,26 +676,26 @@ class GuiderSet(GortDeviceSet[Guider]):
                 steps=steps,
                 exposure_time=exposure_time,
             )
-            for guider_name in self
+            for guider_name in names
         ]
         results = await asyncio.gather(*jobs)
 
         best_focus: list[str] = []
-        error: bool = False
-        for itel, name in enumerate(self):
-            result = results[itel]
+        failed: list[str] = []
+        for name, result in zip(names, results, strict=True):
             if result is None:
                 continue
 
             best_focus.append(f"{name}: {result[1]}")
 
-            if any(result) < 0:
-                error = True
+            # Guider.focus() returns negative values if it fails.
+            if any(value < 0 for value in result):
+                failed.append(name)
 
         self.write_to_log("Best focus: " + ", ".join(best_focus), "info")
 
-        if error:
-            self.write_to_log("One or more focus values are invalid.", "error")
+        if len(failed) > 0:
+            self.write_to_log(f"Failed to focus: {', '.join(failed)}.", "error")
             return False
 
         return True

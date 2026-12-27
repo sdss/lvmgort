@@ -46,6 +46,10 @@
   * Fix observing tiles with exposures of five seconds or less, which failed when registering the exposure.
   * Do not register with the scheduler the exposures that are interrupted, for example when stopping the observations immediately.
   * Do not modify the header passed when exposing the spectrographs. The object name was reused if the same header was passed again.
+* [#68](https://github.com/sdss/lvmgort/pull/68):
+  * `GuiderSet.focus()` now returns `False` if any of the telescopes fails to focus. Add the option `telescopes` to focus only some of them.
+  * If any telescope fails to focus, the Overwatcher repeats the focus sweep once and then continues observing with a warning. It waits `overwatcher.observer.focus.retry_interval` seconds before trying another sweep, instead of doing it before each tile. The sky telescopes without working cameras are not focused.
+  * Fix the conversion of negative declinations in `radec_sexagesimal_to_decimal()`. The seconds had the wrong sign, and declinations between -1 and 0 degrees were positive.
 * Fix the safety task of the Overwatcher, which stopped protecting the dome after several failures. It now never ends, closes the dome if there is no safety data for three minutes, and keeps trying to close the dome until it succeeds or the conditions are safe.
 * Keep the last known alerts if the request for the alerts times out or does not include the weather, instead of considering that it is safe. If there is no new data for three minutes (before, five) it is considered unsafe.
 * Engineering mode no longer overrides the alerts. In unsafe conditions the Overwatcher does not open the dome or observe, and closes the dome if it is open, regardless of engineering mode.

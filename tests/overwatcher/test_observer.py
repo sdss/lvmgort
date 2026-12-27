@@ -708,7 +708,7 @@ class TestFocus:
     ) -> None:
         calls = []
 
-        async def focus():
+        async def focus(**_: Any):
             calls.append(clock.elapsed)
             raise ValueError("It failed.")
 
@@ -718,18 +718,83 @@ class TestFocus:
         assert len(calls) == 2
         assert not ready.observer.mjd_focus
         assert notifications[-1] == (
-            "ERROR Failed twice while focusing the telescopes: it failed."
+            "WARNING Failed twice while focusing the telescopes: it failed. "
+            "Continuing without a focus sweep."
         )
 
-    @bug("the result of guiders.focus() is ignored, so a bad focus is a good sweep")
     async def test_sweep_bad_focus(
+        self,
+        ready: Overwatcher,
+        lvm: SimulatedLVM,
+        sent: SentCommands,
+        notifications: Notifications,
+    ) -> None:
+        """If a telescope does not focus the sweep is repeated once."""
+
+        lvm.best_focus["skye"] = {"focus": 35, "fwhm": 1, "r2": 0.1}
+        assert not await ready.observer.focus_sweep()
+
+        assert len(sent.matching("guider focus -")) == 8
+        assert not ready.observer.mjd_focus
+        assert notifications[-1].startswith("WARNING Failed twice while focusing")
+
+    async def test_sweep_second_attempt(
         self, ready: Overwatcher, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        async def focus():
-            return False
+        results = [False, True]
+
+        async def focus(**_: Any):
+            return results.pop(0)
 
         monkeypatch.setattr(ready.gort.guiders, "focus", focus)
-        assert not await ready.observer.focus_sweep()
+        assert await ready.observer.focus_sweep()
+        assert ready.observer.mjd_focus
+
+    async def test_sweep_without_cameras(
+        self, ready: Overwatcher, monkeypatch: pytest.MonkeyPatch, sent: SentCommands
+    ) -> None:
+        """The sky telescopes that do not have working cameras are not focused."""
+
+        telescopes = ["sci", "skyw", "spec"]
+        monkeypatch.setattr(ready.observer, "get_guide_telescopes", lambda: telescopes)
+        sent.fail("lvm.skye.guider focus")
+
+        assert await ready.observer.focus_sweep()
+        assert len(sent.matching("guider focus -")) == 3
+
+    async def test_retry_interval(
+        self, ready: Overwatcher, focused: Callable[..., Any], clock: Clock
+    ) -> None:
+        """After a failed sweep it waits before trying again, unless it is forced."""
+
+        ready.observer.mjd_focus = False
+        ready.observer._last_failed_focus = clock.start + clock.elapsed
+
+        await clock.advance(3500)
+        assert not await ready.observer.should_focus()
+        assert await ready.observer.should_focus(force=True)
+
+        await clock.advance(200)
+        assert await ready.observer.should_focus()
+
+    async def test_bad_focus_in_the_loop(
+        self,
+        ready: Overwatcher,
+        monitor: None,
+        tiles: Tiles,
+        lvm: SimulatedLVM,
+        sent: SentCommands,
+        clock: Clock,
+        dome_open: None,
+    ) -> None:
+        """It continues observing, without focusing before each tile."""
+
+        lvm.best_focus["sci"] = {"focus": 35, "fwhm": 1, "r2": 0.1}
+        ready.observer.mjd_focus = False
+        await clock.advance(3000)
+
+        assert len(sent.matching("guider focus -")) == 8
+        assert len(tiles) > 1
 
     async def test_redis_down(
         self, ready: Overwatcher, redis_db: SimulatedRedis, logs: LogRecorder

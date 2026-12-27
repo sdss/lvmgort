@@ -318,6 +318,7 @@ overwatcher:
       n_exposures: 1 # Number of exposure per tile observation
     focus:
       every: 7200 # Seconds. 0 disables regular focus sweeps
+      retry_interval: 3600 # Seconds to wait before a new sweep if the last one failed
       require_mjd_sweep: false # Perform a focus sweep at least once per MJD, even if every=0
       on_error: false # Perform a focus sweep if an error occurs while observing
 
