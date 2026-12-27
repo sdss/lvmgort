@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import abc
+import asyncio
 import time
 
 import typing
@@ -19,10 +20,16 @@ from astropy.time import Time
 from sdsstools import get_sjd
 
 from gort.overwatcher.calibrations import CalibrationState
-from gort.tools import add_night_log_comment, decap, redis_client_sync
+from gort.tools import (
+    add_night_log_comment,
+    cancel_task,
+    decap,
+    redis_client_sync,
+)
 
 
 if TYPE_CHECKING:
+    from gort.overwatcher.calibrations import Calibration
     from gort.overwatcher.overwatcher import Overwatcher
 
 # This is only necessary for correct typing but not for runtime.
@@ -132,6 +139,9 @@ class DailyTaskBase(metaclass=abc.ABCMeta):
             await self.overwatcher.notify(f"Task {self.name} has been completed.")
         else:
             await self.overwatcher.notify(f"Task {self.name} has failed.")
+
+    async def cancel(self):
+        """Cancels anything that the task is running in the background."""
 
     @abc.abstractmethod
     async def _should_run(self) -> bool:
@@ -294,11 +304,17 @@ class PostObservingTask(DailyTaskBase):
 
     The recipe checks that the dome is closed, the telescope is parked, guiders
     are off, etc. It also goes over the calibrations and if a calibration is missing
-    and has ``allow_post_observing_recovery=true`` it will try to obtain it.
+    and has ``allow_post_observing_recovery=true`` it will try to obtain it. This
+    happens in the background, after the task has been marked as done.
 
     """
 
     name = "post_observing"
+
+    def __init__(self, overwatcher: Overwatcher):
+        super().__init__(overwatcher)
+
+        self._recovery_task: asyncio.Task | None = None
 
     async def _should_run(self) -> bool:
         """Returns True if the task should run."""
@@ -352,59 +368,93 @@ class PostObservingTask(DailyTaskBase):
             )
             return True
 
-        calibrations_attempted: bool = False
-
-        for calibration in self.overwatcher.calibrations.schedule.calibrations:
-            name = calibration.name
-
-            # Calibration must not be done (any other state is valid)
-            if calibration.state != CalibrationState.DONE:
-                # Calibration must allow recovery.
-                allows_recovery = calibration.model.allow_post_observing_recovery
-
-                # Calibration must not require moving the dome (model.dome = None)
-                # or asks for the dome to be closed and it actually is.
-                required_dome = calibration.model.dome
-                needs_dome: bool = False
-                if required_dome is not None:
-                    current_dome = await self.overwatcher.dome.is_closing()
-                    if required_dome is True or current_dome != required_dome:
-                        needs_dome = True
-
-                # Calibrations must be allowed.
-                allow_calibrations = self.overwatcher.state.allow_calibrations
-
-                if not needs_dome and allows_recovery and allow_calibrations:
-                    await notify(f"Retrying calibration {calibration.name}.")
-
-                    try:
-                        calibrations_attempted = True
-                        await self.overwatcher.calibrations.run_calibration(calibration)
-
-                        if calibration.state != CalibrationState.DONE:
-                            await notify(f"Failed to recover calibration {name}.")
-                        else:
-                            await notify(f"Calibration {name} recovered.")
-
-                            # Automatically add a comment to the night log.
-                            await add_night_log_comment(
-                                f"Calibration {name} initially failed and was retaken "
-                                "after observations had been completed. Review the "
-                                "data quality since the exposures were taken after "
-                                "sunrise.",
-                                category="overwatcher",
-                            )
-
-                    except Exception as err:
-                        await notify(
-                            f"Error recovering calibration {name}: {decap(err)}"
-                        )
-
-        # If we have tried a calibration we may have rehomed the telescopes and
-        # left them not parked. Make sure they are really parked.
-        if calibrations_attempted:
-            self.overwatcher.log.info("Parking telescopes after post-observing cals.")
-            await self.gort.telescopes.park()
+        # The calibrations can take longer than the time that the main task allows for
+        # the daily tasks, so run them in the background.
+        self._recovery_task = asyncio.create_task(self._recover_calibrations())
 
         # Always mark the task complete, even if it failed.
         return True
+
+    async def cancel(self):
+        """Cancels the recovery of the calibrations."""
+
+        await cancel_task(self._recovery_task)
+        self._recovery_task = None
+
+    async def _can_recover(self, calibration: Calibration) -> bool:
+        """Returns whether we should try to recover a calibration."""
+
+        model = calibration.model
+
+        # Calibration must not be done (any other state is valid)
+        if calibration.state == CalibrationState.DONE:
+            return False
+
+        if model.disabled or not model.allow_post_observing_recovery:
+            return False
+
+        if not self.overwatcher.state.allow_calibrations:
+            return False
+
+        # Calibration must not require moving the dome (model.dome = None)
+        # or asks for the dome to be closed and it actually is.
+        if model.dome is None:
+            return True
+
+        return model.dome == "closed" and await self.overwatcher.dome.is_closed()
+
+    async def _recover_calibrations(self):
+        """Tries to take the calibrations that are missing."""
+
+        notify = self.overwatcher.notify
+
+        calibrations_attempted: bool = False
+
+        for calibration in list(self.overwatcher.calibrations.schedule.calibrations):
+            name = calibration.name
+
+            try:
+                if not await self._can_recover(calibration):
+                    continue
+
+                await notify(f"Retrying calibration {name}.")
+
+                calibrations_attempted = True
+                calibrations = self.overwatcher.calibrations
+                recovered = await calibrations.recover_calibration(calibration)
+
+                if calibration.state == CalibrationState.CANCELLED:
+                    # Something else needs to stop the calibrations.
+                    await notify("Recovery of the calibrations has been cancelled.")
+                    break
+
+                if not recovered:
+                    await notify(f"Failed to recover calibration {name}.")
+                    continue
+
+                await notify(f"Calibration {name} recovered.")
+
+                # Automatically add a comment to the night log.
+                await add_night_log_comment(
+                    f"Calibration {name} initially failed and was retaken "
+                    "after observations had been completed. Review the "
+                    "data quality since the exposures were taken after "
+                    "sunrise.",
+                    category="overwatcher",
+                )
+
+            except Exception as err:
+                await notify(f"Error recovering calibration {name}: {decap(err)}")
+
+        # If we have tried a calibration we may have rehomed the telescopes and
+        # left them not parked, or the lamps on if it failed.
+        if calibrations_attempted:
+            self.overwatcher.log.info("Parking telescopes after post-observing cals.")
+            for action in (self.gort.nps.calib.all_off, self.gort.telescopes.park):
+                try:
+                    await action()
+                except Exception as err:
+                    await notify(
+                        f"Error cleaning up after post-observing cals: {decap(err)}",
+                        level="error",
+                    )

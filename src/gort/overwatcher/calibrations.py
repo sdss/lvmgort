@@ -496,8 +496,16 @@ class CalibrationsMonitor(OverwatcherModuleTask["CalibrationsOverwatcher"]):
         while True:
             await asyncio.sleep(10)
 
+            # Do not interfere with a calibration that is being recovered.
+            if self.module.is_task_running():
+                continue
+
             next_calibration = await self.module.schedule.get_next()
             allow_calibrations = self.module.overwatcher.state.allow_calibrations
+
+            # The recovery may have started while we were waiting.
+            if self.module.is_task_running():
+                continue
 
             if next_calibration is not None and allow_calibrations:
                 name = next_calibration.name
@@ -514,6 +522,11 @@ class CalibrationsMonitor(OverwatcherModuleTask["CalibrationsOverwatcher"]):
                             level="warning",
                         )
                         await next_calibration.record_state(CalibrationState.CANCELLED)
+
+                    # If it is the monitor that is being cancelled, let it finish.
+                    current_task = asyncio.current_task()
+                    if current_task is not None and current_task.cancelling() > 0:
+                        raise
 
                 except ExposureTimeTooLong as ee:
                     # This is a particular case when the exposure time for a twilight
@@ -618,8 +631,79 @@ class CalibrationsOverwatcher(OverwatcherModule):
 
         return self.get_running_calibration() is not None
 
-    async def run_calibration(self, calibration: Calibration):
-        """Runs a calibration."""
+    def is_task_running(self):
+        """Returns True if the task that runs a calibration has not finished."""
+
+        return self._calibration_task is not None and not self._calibration_task.done()
+
+    async def recover_calibration(self, calibration: Calibration) -> bool:
+        """Runs a calibration that failed or was not taken at its scheduled time.
+
+        Parameters
+        ----------
+        calibration
+            The calibration to run. It can be already finished, and its maximum start
+            time is ignored.
+
+        Returns
+        -------
+        recovered
+            Whether the calibration was completed. The final state of the calibration
+            is always recorded.
+
+        """
+
+        if self.is_task_running() or self.is_calibrating():
+            raise OverwatcherError("Another calibration is running.")
+
+        # Use the same attribute as the monitor so that cancel() works.
+        task = asyncio.create_task(self.run_calibration(calibration, recovery=True))
+        self._calibration_task = task
+
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            await cancel_task(task)
+            await calibration.record_state(CalibrationState.CANCELLED)
+            raise
+
+        if task.cancelled():
+            await calibration.record_state(CalibrationState.CANCELLED)
+            return False
+
+        if error := task.exception():
+            await calibration.record_state(
+                CalibrationState.FAILED,
+                fail_reason=str(error),
+            )
+            raise error
+
+        if calibration.state == CalibrationState.RETRYING:
+            # Do not let the monitor retry it.
+            await calibration.record_state(
+                CalibrationState.FAILED,
+                fail_reason="the calibration could not be recovered.",
+            )
+
+        if calibration.state == CalibrationState.FAILED:
+            return False
+
+        await calibration.record_state(CalibrationState.DONE)
+        return True
+
+    async def run_calibration(self, calibration: Calibration, recovery: bool = False):
+        """Runs a calibration.
+
+        Parameters
+        ----------
+        calibration
+            The calibration to run.
+        recovery
+            If :obj:`True`, runs the calibration even if it has already finished or
+            it is too late to start it. Use `.recover_calibration` instead of setting
+            this directly.
+
+        """
 
         notify = self.overwatcher.notify
 
@@ -630,7 +714,7 @@ class CalibrationsOverwatcher(OverwatcherModule):
         recipe = calibration.model.recipe
         extra_args = calibration.model.extra_args
 
-        if calibration.is_finished():
+        if calibration.is_finished() and not recovery:
             self.log.warning(f"Calibration {name} is already finished. Skipping.")
             return
 
@@ -669,7 +753,7 @@ class CalibrationsOverwatcher(OverwatcherModule):
         await calibration.record_state(CalibrationState.RUNNING)
 
         now = time.time()
-        if max_start_time is not None and now > max_start_time:
+        if not recovery and max_start_time is not None and now > max_start_time:
             await notify(
                 f"Skipping calibration {name} as it's too late to start it.",
                 level="warning",
@@ -777,6 +861,12 @@ class CalibrationsOverwatcher(OverwatcherModule):
                         f"Error closing the dome after calibration {name}: {decap(ee)}",
                         level="error",
                     )
+
+    async def stop(self):
+        """Cancels the running calibration and stops the tasks of the module."""
+
+        await self.cancel()
+        await super().stop()
 
     async def _fail_calibration(
         self,
