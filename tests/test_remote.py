@@ -25,7 +25,6 @@ from gort.exceptions import (
 )
 from gort.remote import ActorReply, RemoteActor
 
-from .markers import bug
 from .simulation import Clock, SentCommands, SimulatedLVM
 
 
@@ -147,11 +146,11 @@ class TestCommand:
                 await pwi.commands.status(n_retries=n_retries)
             assert len(sent) == n_attempts
 
-    @bug("the message when a command is retried has two periods")
+    @pytest.mark.parametrize("error", ["Bad thing.", "Bad thing"])
     async def test_retry_message(
-        self, pwi: RemoteActor, sent: SentCommands, logs: LogRecorder
+        self, pwi: RemoteActor, sent: SentCommands, logs: LogRecorder, error: str
     ) -> None:
-        sent.fail("lvm.sci.pwi status", "Bad thing.", times=1)
+        sent.fail("lvm.sci.pwi status", error, times=1)
         await pwi.commands.status(n_retries=2)
         assert "'status'. Bad thing. Retrying." in logs
 

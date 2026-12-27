@@ -372,8 +372,6 @@ def calculate_position_angle(ra: float, dec: float, obstime: astropy.time.Time |
     else:
         obstime_ap = obstime
 
-    assert isinstance(obstime, astropy.time.Time)
-
     obstime_ap.location = site
 
     lst = obstime_ap.sidereal_time("mean")

@@ -30,8 +30,6 @@ from gort.transforms import (
     xy_to_radec_offset,
 )
 
-from .markers import bug
-
 
 OBSTIME = "2026-01-15T03:00:00"
 FIELD_ANGLES = [-73.0200, -78.6634, -67.7399]
@@ -183,9 +181,9 @@ class TestAngles:
         assert abs(north) == pytest.approx(180, abs=0.1)
         assert south == pytest.approx(0, abs=0.1)
 
-    @bug("calculate_position_angle() does not accept strings, contrary to its docs")
     def test_position_angle_string(self) -> None:
-        calculate_position_angle(100, -30, OBSTIME)
+        angle = calculate_position_angle(100, -30, astropy.time.Time(OBSTIME))
+        assert calculate_position_angle(100, -30, OBSTIME) == pytest.approx(angle)
 
     def test_field_angle(self) -> None:
         """Values calculated with this code. Only detects changes."""

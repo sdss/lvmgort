@@ -1006,7 +1006,8 @@ class GuiderMonitor:
 
         telescopes = ["sci", "spec", "skye", "skyw"]
         if self.actor is not None:
-            telescopes = [self.actor.split(".")[1]]
+            # Either the name of the actor (lvm.sci.guider) or of the guider (sci).
+            telescopes = [self.actor.split(".")[1] if "." in self.actor else self.actor]
 
         df = self.get_dataframe()
 
