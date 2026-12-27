@@ -53,10 +53,10 @@ def get_pa_position(offset: float = 30.0) -> float:
     # (MJD, PA) indicating the PA at which the last calibrations were successfully
     # taken.
 
+    key = "gort:calibrations:pa"
+
     try:
         with redis_client_sync() as redis:
-            key = "gort:calibrations:pa"
-
             # Check that the key exists. If it does not, default to PA=0.
             mjd_pa = redis.json().get(key)
     except Exception as err:
@@ -92,9 +92,10 @@ def set_pa_position(pa: float):
 
     """
 
+    key = "gort:calibrations:pa"
+
     try:
         with redis_client_sync() as redis:
-            key = "gort:calibrations:pa"
             current_mjd = get_sjd("LCO")
             redis.json().set(key, "$", [current_mjd, pa])
     except Exception as err:
@@ -259,6 +260,10 @@ class TwilightFlats(BaseRecipe):
     ):
         """Takes a sequence of twilight flats.
 
+        Finishes when the 12 fibres have been observed, although at sunset it may take
+        some extra flats. At sunrise it also finishes when it is too bright to continue.
+        If the exposure of a fibre fails it is repeated once, before moving to the next.
+
         Based on K. Kreckel's code.
 
         """
@@ -337,7 +342,9 @@ class TwilightFlats(BaseRecipe):
         n_fibre = start_fibre or random.randint(1, 12)
         await self.goto_fibre_position(n_fibre, secondary=secondary)
 
-        n_observed: int = 0
+        n_observed: int = 0  # Successful exposures.
+        n_finished: int = 0  # Fibres observed or that failed twice.
+        is_retry: bool = False
         total_fibres: int = 12
         all_done: bool = False
 
@@ -408,7 +415,18 @@ class TwilightFlats(BaseRecipe):
                 exp_time = 0.0
 
             # Require a minimum exposure time.
-            if exp_time < min_exp_time:
+            if exp_time < min_exp_time and is_sunrise:
+                # The sky only gets brighter, so there is no point in waiting.
+                if n_observed == 0:
+                    raise RuntimeError("Too late to take twilight flats.")
+
+                self.gort.log.warning(
+                    "It is now too bright to continue taking flats. "
+                    f"Took flats for {n_observed}/{total_fibres} fibres."
+                )
+                break
+
+            elif exp_time < min_exp_time:
                 self.gort.log.debug(
                     f"Exposure time is too short ({exp_time:.1f} s). "
                     "Waiting 2 seconds ..."
@@ -446,9 +464,10 @@ class TwilightFlats(BaseRecipe):
                     header={"CALIBFIB": fibre_str} | tel_headers,
                 )
             except Exception as err:
+                next_step = "Skipping this fibre" if is_retry else "Will try once more"
                 self.gort.log.error(
-                    "Error taking twilight flat exposure. Will ignore since we "
-                    f"are on a schedule here. Error is: {decap(err)}"
+                    f"Error taking twilight flat exposure on {fibre_str}. {next_step} "
+                    f"since we are on a schedule here. Error is: {decap(err)}"
                 )
                 await self.gort.notify_event(
                     Event.ERROR,
@@ -459,8 +478,26 @@ class TwilightFlats(BaseRecipe):
                     },
                 )
 
-            n_observed += 1
-            if n_observed == total_fibres:
+                if not is_retry:
+                    is_retry = True
+
+                    # The spectrographs may not be idle after the error.
+                    try:
+                        await self.gort.specs.reset()
+                    except Exception as reset_err:
+                        self.gort.log.error(
+                            f"Error resetting the spectrographs: {decap(reset_err)}"
+                        )
+
+                    continue
+
+            else:
+                n_observed += 1
+
+            is_retry = False
+
+            n_finished += 1
+            if n_finished == total_fibres:
                 all_done = True
 
                 if (all_done and is_sunrise) or exp_time >= max_exp_time_extra:
@@ -469,7 +506,8 @@ class TwilightFlats(BaseRecipe):
                 # During sunset, after taking all 12 fibres we continue taking
                 # flats until the exposure time reaches MAX_EXP_TIME_EXTRA seconds.
                 self.gort.log.info(
-                    f"All fibres observed. Taking extra flats until the "
+                    f"Observed {n_observed}/{total_fibres} fibres. "
+                    "Taking extra flats until the "
                     f"exposure time reaches {max_exp_time_extra} seconds."
                 )
 

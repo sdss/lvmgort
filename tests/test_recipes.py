@@ -23,7 +23,6 @@ from gort.recipes import recipes
 from gort.recipes.base import BaseRecipe
 from gort.recipes.calibrations import get_pa_position, set_pa_position
 
-from .markers import bug
 from .services import SimulatedEvents, SimulatedRedis
 from .simulation import Clock, SentCommands, SimulatedAPI, SimulatedLVM
 
@@ -521,10 +520,10 @@ class TestPostObserving:
         assert len(logs.matching("ERROR Error running post-observing task")) == 1
         assert "ERROR Error sending night log email" in logs
 
-    @bug("after sending the email the log says that it had already been sent")
     async def test_email_message(self, gort: Gort, logs: LogRecorder) -> None:
         await gort.execute_recipe("post-observing")
         assert "Night log had already been sent." not in logs
+        assert "INFO Night log email has been sent" in logs
 
     @pytest.mark.parametrize("fail", [True, False])
     async def test_overwatcher(
@@ -607,7 +606,6 @@ class TestPositionAngle:
         assert get_pa_position() == 380
         assert get_pa_position(offset=10) == 360
 
-    @bug("if Redis is down, the calibrations fail instead of using PA=0")
     def test_redis_down(self, redis_db: SimulatedRedis) -> None:
         redis_db.down = True
         with pytest.warns(UserWarning, match="Defaulting to PA=0"):
@@ -766,15 +764,32 @@ class TestTwilightFlats:
         exp_times = [exp_time for _, exp_time in exposures(lvm)]
         assert exp_times == sorted(exp_times, reverse=True)
 
-    @bug("at sunrise, if the 12 fibres are not observed in time it never ends")
     async def test_sunrise_ends(
-        self, gort: Gort, lvm: SimulatedLVM, api: SimulatedAPI
+        self,
+        gort: Gort,
+        lvm: SimulatedLVM,
+        api: SimulatedAPI,
+        fibres: Any,
+        logs: LogRecorder,
     ) -> None:
         """With the usual readout time there is only time for about 8 fibres."""
 
         api.set_night(SUNRISE - 0.5)
         async with asyncio.timeout(2 * 3600):
             await gort.execute_recipe("twilight_flats")
+
+        assert 0 < len(fibres()) < 12
+        assert exposures(lvm)[-1][1] >= 1
+        assert f"Took flats for {len(fibres())}/12 fibres." in logs
+
+    async def test_sunrise_too_late(
+        self, gort: Gort, lvm: SimulatedLVM, api: SimulatedAPI
+    ) -> None:
+        api.set_night(SUNRISE + 0.5)
+        with pytest.raises(RuntimeError, match="Too late"):
+            async with asyncio.timeout(3600):
+                await gort.execute_recipe("twilight_flats")
+        assert lvm.exposures == []
 
     async def test_do_not_wait(self, gort: Gort, api: SimulatedAPI) -> None:
         api.set_night(SUNSET - 0.5)
@@ -831,7 +846,7 @@ class TestTwilightFlats:
         sent: SentCommands,
         events: SimulatedEvents,
     ) -> None:
-        """An error in an exposure is ignored and it continues with the next fibre."""
+        """An error in an exposure is reported but the recipe continues."""
 
         api.set_night(SUNSET - 0.5)
         for spec in ["sp1", "sp2", "sp3"]:
@@ -840,7 +855,6 @@ class TestTwilightFlats:
         (payload,) = events.payloads(Event.ERROR)
         assert payload["error_code"] == 900 and payload["ignore"]
 
-    @bug("a fibre whose exposure fails is considered observed and is not repeated")
     async def test_repeats_failed(
         self, gort: Gort, api: SimulatedAPI, sent: SentCommands, fibres: Any
     ) -> None:
@@ -848,4 +862,40 @@ class TestTwilightFlats:
         for spec in ["sp1", "sp2", "sp3"]:
             sent.fail(f"lvmscp.{spec} expose", times=1)
         await gort.execute_recipe("twilight_flats", start_fibre=1)
-        assert len(fibres()) == 12
+        assert fibres() == [f"P1-{ii}" for ii in range(1, 13)]
+
+    async def test_skips_failed(
+        self,
+        gort: Gort,
+        api: SimulatedAPI,
+        sent: SentCommands,
+        fibres: Any,
+        logs: LogRecorder,
+        events: SimulatedEvents,
+    ) -> None:
+        """A fibre is only repeated once. The reset can also fail."""
+
+        api.set_night(SUNSET - 0.5)
+        for spec in ["sp1", "sp2", "sp3"]:
+            sent.fail(f"lvmscp.{spec} expose", times=2)
+
+        specs_reset = gort.specs.reset
+        n_resets = 0
+
+        async def reset(*args: Any, **kwargs: Any) -> None:
+            nonlocal n_resets
+            n_resets += 1
+            if len(events.payloads(Event.ERROR)) == 1 and n_resets == failing:
+                raise ValueError("It failed.")
+            await specs_reset(*args, **kwargs)
+
+        # Cleanup, first exposure, and then the reset after the error.
+        failing = 3
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(gort.specs, "reset", reset)
+            await gort.execute_recipe("twilight_flats", start_fibre=1)
+
+        assert fibres() == [f"P1-{ii}" for ii in range(2, 13)]
+        assert len(events.payloads(Event.ERROR)) == 2
+        assert "Error resetting the spectrographs: it failed." in logs
+        assert "Skipping this fibre" in logs
