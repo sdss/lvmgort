@@ -158,9 +158,16 @@ class Enclosure(GortDevice):
         self._dome_lock = asyncio.Lock()
 
     async def restart(self):
-        """Restarts the ``lvmecp`` deployment."""
+        """Restarts the ``lvmecp`` deployment.
 
-        await GortDeviceSet.restart(self)  # type: ignore
+        Returns
+        -------
+        result
+            A boolean indicating if the entire restart procedure succeeded.
+
+        """
+
+        return await GortDeviceSet.restart(self)  # type: ignore
 
     @Retrier(max_attempts=3, delay=1)
     async def status(self, get_registers: bool = False):

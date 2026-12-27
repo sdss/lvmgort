@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -22,7 +22,6 @@ from gort.exceptions import (
     RemoteCommandError,
 )
 
-from ..markers import bug
 from ..services import SimulatedEvents
 from ..simulation import SentCommands, SimulatedAPI, SimulatedLVM
 
@@ -290,10 +289,12 @@ class TestStatus:
         await enclosure.restart()
         assert api.requests[0] == "GET /kubernetes/deployments/lvmecp/restart"
 
-    @bug("restart() does not return whether it worked, contrary to the device sets")
-    async def test_restart_result(self, enclosure: Enclosure) -> None:
-        result: Any = await enclosure.restart()
-        assert result is True
+    async def test_restart_result(
+        self, enclosure: Enclosure, api: SimulatedAPI
+    ) -> None:
+        assert await enclosure.restart() is True
+        api.deployments.remove("lvmecp")
+        assert await enclosure.restart() is False
 
 
 class TestLights:

@@ -17,7 +17,6 @@ import pytest
 from gort import Gort
 from gort.exceptions import GortDeviceError
 
-from ..markers import bug
 from ..simulation import Clock, SentCommands, SimulatedAPI, SimulatedLVM
 
 
@@ -186,10 +185,23 @@ class TestCheck:
         with pytest.raises(GortDeviceError, match="not responding"):
             await gort_client.ags.spec.check_camera()
 
-    @bug("if the status fails the names of the cameras do not include the telescope")
-    async def test_names(self, gort_client: Gort, sent: SentCommands) -> None:
+    @pytest.mark.parametrize(
+        "telescope,cameras", [("sci", "sci-east, sci-west"), ("spec", "spec-east")]
+    )
+    async def test_names(
+        self, gort_client: Gort, sent: SentCommands, telescope: str, cameras: str
+    ) -> None:
+        sent.fail(f"lvm.{telescope}.agcam status")
+        with pytest.raises(GortDeviceError, match=rf"not responding: {cameras}\.$"):
+            await gort_client.ags[telescope].check_camera()
+
+    async def test_no_ips(self, gort_client: Gort, sent: SentCommands) -> None:
+        """The status is checked even if the IPs are not configured."""
+
+        gort_client.ags.sci.ips = {"east": None, "west": None}
+        assert await gort_client.ags.sci.check_camera()
         sent.fail("lvm.sci.agcam status")
-        with pytest.raises(GortDeviceError, match=r"(sci-(east|west)(, )?){2}\.$"):
+        with pytest.raises(GortDeviceError, match=r"not responding: sci\.$"):
             await gort_client.ags.sci.check_camera()
 
     async def test_power_cycle(
@@ -245,9 +257,32 @@ class TestOffline:
         assert gort_client.ags.n_cameras == 6
         assert gort_client.ags.sci.offline_cameras == ["sci-east"]
 
-    @bug("the offline cameras are pinged, and the check fails if they do not respond")
     async def test_check(self, config: Any, gort_client: Gort, pings: set[str]) -> None:
         pings.add(SCI_EAST)
+        assert await gort_client.ags.sci.check_camera()
+
+    async def test_other_fails(
+        self, config: Any, gort_client: Gort, pings: set[str]
+    ) -> None:
+        """The other camera is still checked."""
+
+        pings.add(SCI_WEST)
+        with pytest.raises(GortDeviceError, match=r"not responding: sci-west\.$"):
+            await gort_client.ags.sci.check_camera()
+
+    async def test_status_fails(
+        self, config: Any, gort_client: Gort, sent: SentCommands
+    ) -> None:
+        sent.fail("lvm.sci.agcam status")
+        with pytest.raises(GortDeviceError, match=r"not responding: sci-west\.$"):
+            await gort_client.ags.sci.check_camera()
+
+    async def test_all_offline(
+        self, config: Any, gort_client: Gort, pings: set[str], sent: SentCommands
+    ) -> None:
+        gort_client.ags.sci.offline_cameras.append("sci-west")
+        pings.update([SCI_EAST, SCI_WEST])
+        sent.fail("lvm.sci.agcam status")
         assert await gort_client.ags.sci.check_camera()
 
 
