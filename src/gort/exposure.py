@@ -24,6 +24,7 @@ from rich.progress import BarColumn, MofNCompleteColumn, Progress, TextColumn
 
 from sdsstools.time import get_sjd
 
+from gort.enums import Event
 from gort.exceptions import ErrorCode, GortSpecError
 from gort.tools import (
     cancel_task,
@@ -45,6 +46,9 @@ __all__ = ["READOUT_TIME", "Exposure"]
 
 
 READOUT_TIME = 55
+
+# Maximum time to wait for the readout, in seconds.
+READOUT_TIMEOUT = 90
 
 HOOKS_TYPE = defaultdict[
     str,
@@ -115,6 +119,7 @@ class Exposure(asyncio.Future["Exposure"]):
         self.reading: bool = False
 
         self._timer_task: asyncio.Task | None = None
+        self._readout_task: asyncio.Task | None = None
         self._progress: Progress | None = None
 
         self.hooks: HOOKS_TYPE = defaultdict(
@@ -163,7 +168,9 @@ class Exposure(asyncio.Future["Exposure"]):
         async_readout
             Returns after integration completes. Readout is initiated
             but handled asynchronously and can be await by awaiting
-            the returned :obj:`.Exposure` object.
+            the returned :obj:`.Exposure` object. If the readout or the
+            verification of the files fail, the error is logged and the
+            exposure completes with ``error=True``, but it does not raise.
         show_progress
             Displays a progress bar with the elapsed exposure time.
             If :obj:`None` (the default), will show the progress bar only
@@ -267,7 +274,7 @@ class Exposure(asyncio.Future["Exposure"]):
                     "read",
                     devices=self.devices,
                     header=json.dumps(header),
-                    timeout=90,
+                    timeout=READOUT_TIMEOUT,
                 )
             )
 
@@ -282,13 +289,15 @@ class Exposure(asyncio.Future["Exposure"]):
                 await monitor_task
             else:
                 self.stop_timer()
+                self._readout_task = asyncio.create_task(
+                    self._finish_async_readout(readout_task, monitor_task)
+                )
 
         except Exception as err:
             # Cancel the monitor task
             await cancel_task(monitor_task)
 
-            self.error = True
-            self.set_result(self)
+            self._set_failed()
 
             if raise_on_error:
                 raise GortSpecError(
@@ -302,6 +311,55 @@ class Exposure(asyncio.Future["Exposure"]):
             self.stop_timer()
 
         return self
+
+    def _set_failed(self):
+        """Marks the exposure as errored and completes the Future."""
+
+        self.error = True
+        self.reading = False
+
+        if not self.done():
+            self.set_result(self)
+
+    async def _finish_async_readout(
+        self,
+        readout_task: asyncio.Task,
+        monitor_task: asyncio.Task,
+    ):
+        """Ensures that the Future completes if an asynchronous readout fails."""
+
+        try:
+            await readout_task
+            await monitor_task
+        except Exception as err:
+            # If the readout failed the spectrographs may never be idle.
+            await cancel_task(monitor_task)
+
+            message = f"Exposure {self.exp_no} ({self.object}) failed: {decap(err)}"
+            self.specs.write_to_log(message, "error")
+
+            # The other spectrographs may still be reading. Wait for them, since
+            # whoever is waiting for this exposure may then reset the spectrographs.
+            try:
+                async with asyncio.timeout(READOUT_TIMEOUT):
+                    while await self.specs.are_reading():
+                        await asyncio.sleep(1)
+            except Exception as wait_err:
+                self.specs.write_to_log(
+                    f"Failed waiting for the spectrographs to read: {decap(wait_err)}",
+                    "warning",
+                )
+
+            self._set_failed()
+
+            # There may be nobody checking the result, so report the error.
+            await self.gort.notify_event(
+                Event.ERROR,
+                payload={
+                    "error": message,
+                    "error_code": ErrorCode.SECTROGRAPH_FAILED_EXPOSING.value,
+                },
+            )
 
     async def start_timer(
         self,
@@ -474,8 +532,9 @@ class Exposure(asyncio.Future["Exposure"]):
                 "warning",
             )
 
-        # Set the Future.
-        self.set_result(self)
+        # Set the Future. It may have been cancelled or completed after an interrupt.
+        if not self.done():
+            self.set_result(self)
 
     @staticmethod
     async def write_to_db(files: list[pathlib.Path], table_name: str):

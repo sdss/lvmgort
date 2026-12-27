@@ -457,9 +457,10 @@ class GortObserver:
 
                 async with GatheringTaskGroup() as group:
                     group.create_task(self.set_dither_position(self.dither_position))
-                    if not self.standards:
-                        raise RuntimeError("No standards available for reacquisition.")
-                    group.create_task(self.standards.reacquire_first())
+                    if self.standards and self.has_standards:
+                        group.create_task(self.standards.reacquire_first())
+                    else:
+                        write_log("The tile does not have standards.", "warning")
 
                 # Need to restart the guider monitor so that the new exposure
                 # gets the range of guider frames that correspond to this dither.
@@ -978,7 +979,12 @@ class GortObserver:
                     if pk is not None:
                         standards.append(pk)
 
-        skies = [sky.pk for sky in self.tile.sky_coords.values() if sky.pk is not None]
+        # The sky coordinates are None if the tile does not have them.
+        skies = [
+            sky.pk
+            for sky in self.tile.sky_coords.values()
+            if sky is not None and sky.pk is not None
+        ]
 
         self.write_to_log("Registering observation.", "info")
         registration_payload = {

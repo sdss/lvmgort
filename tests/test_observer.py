@@ -294,16 +294,19 @@ class TestDithers:
         assert len(sent.matching("sci.pwi goto")) == 1
         await exposure
 
-    @bug("a second dither position fails if the tile does not have standards")
     async def test_no_standards(
         self, observer: GortObserver, api: SimulatedAPI
     ) -> None:
-        """``Standards`` is always truthy, and the first standard does not exist."""
-
         api.calibrators = api.get_calibrators(0)
         tile = Tile.from_scheduler()
         await self.observe(observer, tile, 0, keep_guiding=True)
-        await self.observe(observer, tile, 1)
+        second = await self.observe(observer, tile, 1)
+        await second
+
+        assert not second.error
+        payloads = api.payloads("PUT /register_observation")
+        assert [payload["dither"] for payload in payloads] == [0, 1]
+        assert payloads[1]["standards"] == []
 
     async def test_first_standard_fails(
         self, observer: GortObserver, tile: Tile, lvm: SimulatedLVM
@@ -452,10 +455,13 @@ class TestAcquisition:
         assert set(lvm.guiding) == {"sci", "skye", "skyw"}
         assert sent.to("lvm.spec.fibsel")[-1] == "moveRelative 500"
 
-    @bug("tiles without sky positions fail when the exposure is registered")
-    async def test_no_skies(self, observer: GortObserver, lvm: SimulatedLVM) -> None:
+    async def test_no_skies(self, observer: GortObserver, api: SimulatedAPI) -> None:
         tile = Tile.from_coordinates(95, -30, sky_coords={}, spec_coords=[])
-        await observer.observe_tile(tile, run_cleanup=False, exposure_time=10)
+        success, _ = await observer.observe_tile(
+            tile, run_cleanup=False, exposure_time=10
+        )
+        assert success
+        assert api.payloads("PUT /register_observation")[0]["skies"] == []
 
     async def test_tolerance(
         self, observer: GortObserver, tile: Tile, lvm: SimulatedLVM

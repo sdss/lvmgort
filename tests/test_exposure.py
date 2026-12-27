@@ -16,11 +16,12 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from gort import Gort
+from gort.enums import Event
 from gort.exceptions import GortSpecError
 from gort.exposure import Exposure
 
 from .markers import bug
-from .services import SimulatedDatabase
+from .services import SimulatedDatabase, SimulatedEvents
 from .simulation import Clock, SentCommands, SimulatedLVM
 
 
@@ -219,15 +220,63 @@ class TestErrors:
         with pytest.raises(GortSpecError, match="failed executing command 'read'"):
             await exposure.expose(1)
 
-    @bug("with async_readout, the exposure never completes if the readout fails")
     async def test_async_read_fails(
-        self, exposure: Exposure, sent: SentCommands, lvm: SimulatedLVM
+        self,
+        exposure: Exposure,
+        sent: SentCommands,
+        lvm: SimulatedLVM,
+        logs: LogRecorder,
+        events: SimulatedEvents,
     ) -> None:
         """The spectrograph still has the readout pending, so it never is idle."""
 
         sent.fail("lvmscp.sp2 read")
         await exposure.expose(1, async_readout=True)
         await asyncio.wait_for(asyncio.shield(exposure), 600)
+        await asyncio.sleep(1)
+
+        assert exposure.error and not exposure.reading
+        assert "ERROR (SpectrographSet) Exposure 100 (M42) failed" in logs
+
+        # It waits until the others have been read.
+        assert lvm.spec_status["sp1"] == lvm.spec_status["sp3"] == {"IDLE"}
+        assert len(exposure.get_files()) == 6
+
+        assert [payload["error_code"] for payload in events.payloads(Event.ERROR)] == [
+            301
+        ]
+
+    async def test_async_read_fails_others_keep_reading(
+        self,
+        exposure: Exposure,
+        sent: SentCommands,
+        clock: Clock,
+        gort_client: Gort,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """It completes even if the other spectrographs do not finish reading."""
+
+        async def are_reading() -> bool:
+            return True
+
+        monkeypatch.setattr(gort_client.specs, "are_reading", are_reading)
+        sent.fail("lvmscp.sp2 read")
+        await exposure.expose(1, async_readout=True)
+        t0 = clock.elapsed
+        await asyncio.wait_for(asyncio.shield(exposure), 600)
+
+        assert exposure.error
+        assert clock.elapsed - t0 == pytest.approx(90, abs=5)
+
+    async def test_async_cancelled(self, exposure: Exposure) -> None:
+        """The readout finishes even if someone cancelled the exposure."""
+
+        await exposure.expose(1, async_readout=True)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(exposure, 5)
+        assert exposure._readout_task is not None
+        await exposure._readout_task
+        assert not exposure.error and len(exposure.get_files()) == 9
 
     async def test_error_status(self, exposure: Exposure, lvm: SimulatedLVM) -> None:
         """If a spectrograph ends in ERROR, only the attribute changes."""
@@ -295,12 +344,12 @@ class TestFiles:
         with pytest.raises(RuntimeError, match="checksum validation failed"):
             await exposure.verify_files()
 
-    @bug("with async_readout, it never completes if the verification of files fails")
     async def test_async_fails(self, exposure: Exposure, gort_client: Gort) -> None:
         headers = gort_client.config["specs"]["verification"]["headers"]
         headers["critical"] = ["NOPE"]
         await exposure.expose(1, async_readout=True)
         await asyncio.wait_for(asyncio.shield(exposure), 600)
+        assert exposure.error
 
 
 class TestDatabase:
