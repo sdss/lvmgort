@@ -108,7 +108,10 @@ class TestLog:
 
     @pytest.mark.parametrize(
         "verbosity,level",
-        [("debug", 10), ("INFO", 20), (30, 30), (None, 30)],
+        [
+            *[("debug", 10), ("INFO", 20), (30, 30), (None, 30)],
+            *[("error", 40), ("CRITICAL", 50), (40, 40)],
+        ],
     )
     def test_verbosity(self, verbosity: str | int | None, level: int) -> None:
         gort = GortClient(log_file_path=False)
@@ -116,10 +119,8 @@ class TestLog:
         assert gort.log.sh.level == level
 
     def test_invalid_verbosity(self) -> None:
-        """Contrary to the options of the CLI, ``error`` is not valid."""
-
         with pytest.raises(ValueError, match="Invalid verbosity"):
-            GortClient(log_file_path=False, verbosity="error")
+            GortClient(log_file_path=False, verbosity="nope")
 
 
 class TestExceptions:
@@ -227,13 +228,21 @@ class TestObserve:
         assert observed == [(1, 0), (1, 1), (1, 2)]
         assert observed.keep_guiding == [True, True, False]
 
-    @bug("each tile is counted as an additional position")
     async def test_count(
         self, gort_client: Gort, observed: Observed, api: SimulatedAPI
     ) -> None:
         api.tiles = [api.tile(ii) for ii in range(1, 10)]
         await gort_client.observe(n_tile_positions=4)
         assert observed == [(1, 0), (2, 0), (3, 0), (4, 0)]
+
+    async def test_count_dithers(
+        self, gort_client: Gort, observed: Observed, api: SimulatedAPI
+    ) -> None:
+        """Counts dither positions, and can stop in the middle of a tile."""
+
+        api.tiles = [api.tile(ii, [0, 1]) for ii in range(1, 10)]
+        await gort_client.observe(n_tile_positions=3)
+        assert observed == [(1, 0), (1, 1), (2, 0)]
 
     async def test_stops(
         self, gort_client: Gort, observed: Observed, api: SimulatedAPI

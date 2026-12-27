@@ -20,7 +20,6 @@ from click.testing import CliRunner, Result
 from gort.__main__ import gort as cli
 from gort.overwatcher.actor import OverwatcherActor
 
-from .markers import bug
 from .simulation import SentCommands, SimulatedLoop, SimulatedLVM
 
 
@@ -196,12 +195,7 @@ class TestOverwatcher:
         assert started[0].overwatcher.state.dry_run
 
     @pytest.mark.parametrize(
-        "verbosity",
-        [
-            *["DEBUG", "INFO", "WARNING"],
-            pytest.param("ERROR", marks=bug("gort does not accept this level")),
-            pytest.param("CRITICAL", marks=bug("gort does not accept this level")),
-        ],
+        "verbosity", ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
     )
     def test_verbosity(
         self, loop: SimulatedLoop, started: list[OverwatcherActor], verbosity: str
