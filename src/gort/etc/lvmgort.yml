@@ -223,6 +223,7 @@ specs:
 ags:
   offline_cameras: []
   default_exposure_time: 5.0
+  idle_timeout: 30
   devices:
     sci:
       actor: lvm.sci.agcam

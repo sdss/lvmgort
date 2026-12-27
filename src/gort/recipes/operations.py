@@ -245,6 +245,7 @@ class CleanupRecipe(BaseRecipe):
         readout: bool = True,
         turn_lamps_off: bool = True,
         home_telescopes: bool = False,
+        reconnect_ags: bool = True,
     ):
         """Runs the cleanup recipe.
 
@@ -257,6 +258,10 @@ class CleanupRecipe(BaseRecipe):
             If :obj:`True`, turns off the dome lights and calibration lamps.
         home_telescopes
             If :obj:`True`, homes the telescopes after stopping the guiders.
+        reconnect_ags
+            If :obj:`True`, checks the AG cameras, power cycles them if they are not
+            responding, and reconnects them, which requires waiting until they finish
+            exposing.
 
         """
 
@@ -323,6 +328,14 @@ class CleanupRecipe(BaseRecipe):
             self.gort.enclosure.lights.telescope_bright.off(),
         )
 
+        if reconnect_ags:
+            await self._reconnect_ags()
+
+        self.gort.log.info("Cleanup recipe has completed.")
+
+    async def _reconnect_ags(self):
+        """Checks and reconnects the AG cameras."""
+
         # Check AGs and power cycle if needed.
         try:
             await self.gort.ags.check_cameras(allow_power_cycle=True)
@@ -346,8 +359,6 @@ class CleanupRecipe(BaseRecipe):
                     await self.gort.ags.reconnect()
                 else:
                     raise
-
-        self.gort.log.info("Cleanup recipe has completed.")
 
     async def _wait_until_spec_is_idle(self, spec: Spectrograph):
         """Waits until an spectrograph is idle."""

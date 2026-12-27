@@ -257,8 +257,10 @@ class ObserverOverwatcher(OverwatcherModule):
                 self.observe_loop = None
 
             # The guiders may have been left running or the spectrograph may still
-            # be exposing. Clean up to avoid issues.
-            await self.gort.cleanup(readout=False)
+            # be exposing. Clean up to avoid issues. Do not reconnect the AG cameras
+            # because that requires waiting until they finish exposing, and we may be
+            # about to close the dome. They are reconnected when the loop starts.
+            await self.gort.cleanup(readout=False, reconnect_ags=False)
 
         # If block, wait for the observing loop to finish.
         if block and self.observe_loop and not self.observe_loop.done():
@@ -492,7 +494,8 @@ class ObserverOverwatcher(OverwatcherModule):
                     except Exception:
                         self.log.error("Failed reading last exposure.")
 
-        await self.gort.cleanup(readout=False)
+        # We may be about to close the dome. See the comment in stop_observing().
+        await self.gort.cleanup(readout=False, reconnect_ags=False)
         await self.notify("The observing loop has ended.")
 
         if self._schedule_shutdown:

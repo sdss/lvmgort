@@ -372,6 +372,36 @@ class TestCleanup:
         assert "GET /macros/power_cycle_ag_cameras" in api.requests
         assert "ERROR Error checking AG cameras" in logs
 
+    async def test_cameras_exposing(
+        self, gort: Gort, lvm: SimulatedLVM, sent: SentCommands
+    ) -> None:
+        """An exposure continues after stopping the guiders. It waits for it."""
+
+        cameras = lvm.ag_cameras["sci"]
+        cameras["east"] = "exposing"
+
+        def finish_exposure() -> None:
+            asyncio.get_running_loop().call_later(15, cameras.update, {"east": "idle"})
+
+        states: list[str] = []
+        sent.on("lvm.sci.guider stop", finish_exposure)
+        sent.on("lvm.sci.agcam reconnect", lambda: states.append(cameras["east"]))
+
+        await gort.cleanup()
+        assert states == ["idle"]
+
+    async def test_do_not_reconnect(
+        self, gort: Gort, lvm: SimulatedLVM, sent: SentCommands, clock: Clock
+    ) -> None:
+        """The cameras are not used, and it does not wait for them."""
+
+        lvm.ag_cameras["sci"]["east"] = "exposing"
+
+        t0 = clock.elapsed
+        await gort.cleanup(reconnect_ags=False)
+        assert sent.matching("agcam") == []
+        assert clock.elapsed - t0 < 5
+
     async def test_cameras_locked(
         self, gort: Gort, api: SimulatedAPI, sent: SentCommands
     ) -> None:

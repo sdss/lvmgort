@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -93,6 +95,76 @@ class TestReconnect:
         sent.reply("lvm.sci.agcam reconnect", {"error": "arv-device-error-quark"})
         with pytest.raises(GortDeviceError, match="may be in locked mode"):
             await gort_client.ags.reconnect()
+
+
+class TestWaitUntilIdle:
+    """If a camera is reconnected while it is exposing it may get locked."""
+
+    async def test_reconnect_waits(
+        self, gort_client: Gort, lvm: SimulatedLVM, sent: SentCommands, clock: Clock
+    ) -> None:
+        cameras = lvm.ag_cameras["sci"]
+        cameras["west"] = "exposing"
+
+        states: list[str] = []
+        sent.on("lvm.sci.agcam reconnect", lambda: states.append(cameras["west"]))
+
+        t0 = clock.elapsed
+        asyncio.get_running_loop().call_later(5, lambda: cameras.update(west="idle"))
+        await gort_client.ags.reconnect()
+
+        assert states == ["idle"]
+        assert clock.elapsed - t0 == pytest.approx(5, abs=1)
+
+    async def test_idle(self, gort_client: Gort, clock: Clock) -> None:
+        t0 = clock.elapsed
+        assert await gort_client.ags.sci.wait_until_idle()
+        assert clock.elapsed - t0 < 1
+
+    @pytest.mark.parametrize("timeout", [None, 5])
+    async def test_timeout(
+        self,
+        gort_client: Gort,
+        lvm: SimulatedLVM,
+        clock: Clock,
+        logs: LogRecorder,
+        timeout: float | None,
+    ) -> None:
+        lvm.ag_cameras["sci"]["west"] = "exposing"
+
+        t0 = clock.elapsed
+        assert not await gort_client.ags.sci.wait_until_idle(timeout=timeout)
+        assert clock.elapsed - t0 == pytest.approx(timeout or 30, abs=1)
+        assert "Timed out waiting for the sci cameras to be idle." in logs
+
+    async def test_reconnects_after_timeout(
+        self, gort_client: Gort, lvm: SimulatedLVM, sent: SentCommands
+    ) -> None:
+        """A camera that never becomes idle may be recovered by reconnecting."""
+
+        lvm.ag_cameras["sci"]["west"] = "exposing"
+        await gort_client.ags.reconnect()
+        assert "lvm.sci.agcam reconnect" in sent
+
+    async def test_no_status(
+        self, gort_client: Gort, sent: SentCommands, clock: Clock
+    ) -> None:
+        """Does not delay reconnecting the cameras when they are not responding."""
+
+        sent.fail("lvm.sci.agcam status")
+
+        t0 = clock.elapsed
+        assert not await gort_client.ags.sci.wait_until_idle()
+        assert clock.elapsed - t0 < 1
+
+        await gort_client.ags.reconnect()
+        assert "lvm.sci.agcam reconnect" in sent
+
+    async def test_no_state(self, gort_client: Gort, sent: SentCommands) -> None:
+        """A disconnected camera does not report its state."""
+
+        sent.reply("lvm.sci.agcam status", {"status": {"camera": "east"}}, {"text": ""})
+        assert await gort_client.ags.sci.wait_until_idle()
 
 
 class TestCheck:
