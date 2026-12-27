@@ -161,9 +161,9 @@ class ShutdownRecipe(BaseRecipe):
         ----------
         park_telescopes
             Park telescopes (and disables axes). Set to :obj:`False` if only
-            closing for a brief period of time. If the dome fails to close with
-            ``park_telescopes=True``, it will try again without parking the
-            telescopes.
+            closing for a brief period of time. The telescopes are always moved to
+            the park position before closing the dome but, if the dome fails to
+            close, it will try again without moving them.
         additional_close
             Issues an additional ``close`` command after the dome is closed.
             This is a temporary solution to make sure the dome is closed
@@ -190,7 +190,7 @@ class ShutdownRecipe(BaseRecipe):
         tasks.append(self.gort.guiders.stop())
 
         self.gort.log.info("Closing the dome.")
-        tasks.append(self.gort.enclosure.close(mode="normal"))
+        tasks.append(self._close_dome())
 
         if disable_overwatcher:
             self.gort.log.info("Disabling the overwatcher.")
@@ -205,7 +205,11 @@ class ShutdownRecipe(BaseRecipe):
 
         if park_telescopes:
             self.gort.log.info("Parking telescopes for the night.")
-            await self.gort.telescopes.park()
+            try:
+                await self.gort.telescopes.park()
+            except Exception as err:
+                self.gort.log.error(f"Error during shutdown: {decap(err)}")
+                errored = True
 
         if additional_close:
             self.gort.log.info("Closing the dome again.")
@@ -217,6 +221,18 @@ class ShutdownRecipe(BaseRecipe):
 
         if errored:
             raise RuntimeError("There were errors during the shutdown recipe.")
+
+    async def _close_dome(self):
+        """Closes the dome. If it fails, tries again without parking the telescopes."""
+
+        try:
+            await self.gort.enclosure.close(mode="normal")
+        except Exception as err:
+            self.gort.log.error(f"Failed to close the dome: {decap(err)}")
+            self.gort.log.warning("Closing the dome without parking the telescopes.")
+
+            await asyncio.sleep(5)  # Wait a bit to give the PLC time to clear.
+            await self.gort.enclosure.close(park_telescopes=False, mode="normal")
 
 
 class CleanupRecipe(BaseRecipe):

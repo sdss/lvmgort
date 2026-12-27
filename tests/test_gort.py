@@ -330,13 +330,18 @@ class TestEmergencyShutdown:
     async def test_overcurrent(
         self, gort_client: Gort, lvm: SimulatedLVM, sent: SentCommands
     ) -> None:
-        """If it fails, closes in overcurrent mode without parking."""
+        """If the shutdown fails, closes again in overcurrent mode without parking.
+
+        Here the shutdown closes the dome but fails because it cannot park.
+
+        """
 
         lvm.mounts["sci"].update(altitude_degs=50.0)
         sent.fail("lvm.sci.pwi goto")
         await gort_client.emergency_shutdown()
         assert sent.matching("dome close") == [
-            "lvmecp dome close --force --overcurrent"
+            "lvmecp dome close",
+            "lvmecp dome close --force --overcurrent",
         ]
         assert "CLOSED" in lvm.dome
 
