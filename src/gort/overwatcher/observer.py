@@ -427,12 +427,12 @@ class ObserverOverwatcher(OverwatcherModule):
 
                     n_tile_positions += 1
 
+                    if not result and not self.is_cancelling:
+                        raise GortError("The observation ended with error state.")
+
                     # Clear counts of errors that are reset
                     # when a tile is successfully observed.
                     await self.overwatcher.troubleshooter.reset()
-
-                    if not result and not self.is_cancelling:
-                        raise GortError("The observation ended with error state.")
 
                     if result and len(exps) > 0:
                         exp = exps[0]

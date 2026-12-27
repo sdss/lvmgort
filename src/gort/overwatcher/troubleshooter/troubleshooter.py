@@ -211,7 +211,9 @@ class Troubleshooter:
                 await self.notify("The Overwatcher has been disabled.")
 
         finally:
-            await self.reset()
+            # Do not reset the error counts here. That is done by the observing loop
+            # when a tile is successfully observed.
+            self._event.set()
 
         return False
 

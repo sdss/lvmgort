@@ -285,6 +285,31 @@ class TestLoop:
         await clock.advance(500)
         assert len(tiles) == 2
 
+    @pytest.mark.parametrize("success", [True, False])
+    async def test_repeated_errors(
+        self,
+        observing: None,
+        ready: Overwatcher,
+        tiles: Tiles,
+        clock: Clock,
+        success: bool,
+    ) -> None:
+        """Three acquisition failures end the loop, unless a tile is observed."""
+
+        error = GortObserverError(
+            "Science telescope is not guiding.",
+            error_code=ErrorCode.ACQUISITION_FAILED,
+            payload={"tile_id": 1234},
+        )
+        tiles.duration = 100
+        tiles.errors = [None, error, error, None if success else error, error, error]
+        # The first tile has already started and takes 1000 seconds.
+        await clock.advance(1700)
+
+        assert ready.observer.is_observing is success
+        assert ready.state.enabled is success
+        assert ready.state.shutdown_pending is not success
+
     async def test_not_result(
         self,
         monkeypatch: pytest.MonkeyPatch,
@@ -301,6 +326,11 @@ class TestLoop:
         monkeypatch.setattr(ready.gort.observer, "observe_tile", observe_tile)
         await clock.advance(1200)
         assert notifications.matching("the observation ended with error state")
+
+        # The count of this error is not reset, so it does not continue forever.
+        await clock.advance(1200)
+        assert not ready.state.enabled
+        assert ready.state.shutdown_pending
 
     async def test_twilight(
         self,

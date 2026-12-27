@@ -251,6 +251,9 @@ class AcquisitionFailedRecipe(TroubleshooterRecipe):
         try:
             if await self._handle_disconnected_cameras():
                 return True
+        except TroubleshooterCriticalError:
+            # The cameras cannot be recovered, so we cannot continue observing.
+            raise
         except Exception as err:
             await self.notify(
                 f"Error handling disconnected cameras: {decap(err)}",

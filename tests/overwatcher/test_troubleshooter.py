@@ -22,8 +22,6 @@ from gort.exceptions import (
 )
 from gort.overwatcher.troubleshooter.recipes import TroubleshooterRecipe
 
-from ..markers import bug
-
 
 if TYPE_CHECKING:
     from gort.overwatcher import Overwatcher
@@ -103,10 +101,7 @@ async def test_repeated_errors(
     """The telescopes are homed the second time, and the fourth it shuts down."""
 
     for ii in range(4):
-        # The observe loop resets the errors only after a successful observation.
         assert await ready.troubleshooter.handle("It failed.") is (ii < 3)
-        for error in ready.troubleshooter.error_tracking.values():
-            error["count"] = ii + 1
 
     assert [call["home_telescopes"] for call in cleanups] == [False, True, True]
     assert notifications.matching("CRITICAL Shutting down due to critical error")
@@ -115,14 +110,16 @@ async def test_repeated_errors(
     assert not ready.state.enabled
 
 
-@bug("handle() resets the counts when it ends, so an error is always the first one")
-async def test_repeated_errors_are_counted(
+async def test_different_errors(
     ready: Overwatcher, cleanups: list[dict[str, Any]]
 ) -> None:
-    for _ in range(2):
-        await ready.troubleshooter.handle("It failed.")
+    """Each error is counted separately."""
 
-    assert cleanups[1]["home_telescopes"]
+    for ii in range(5):
+        assert await ready.troubleshooter.handle(f"Error {ii}.")
+
+    assert not any(call["home_telescopes"] for call in cleanups)
+    assert not ready.state.shutdown_pending
 
 
 async def test_reset(ready: Overwatcher, cleanups: list[dict[str, Any]]) -> None:
@@ -255,16 +252,12 @@ class TestAcquisitionFailed:
     ) -> None:
         """The Overwatcher is disabled and the main task will run the shutdown."""
 
-        error = acquisition_error()
-        ts = ready.troubleshooter
-        ts.error_tracking[ts.create_hash(error)] = {
-            "hash": 0,
-            "count": 2,
-            "last_seen": 0,
-            "reset_on_success": True,
-        }
+        # It does not matter that the tiles are different.
+        for tile_id in [1, 2]:
+            assert await ready.troubleshooter.handle(acquisition_error(tile_id))
+        assert ready.state.enabled
 
-        assert not await ts.handle(error)
+        assert not await ready.troubleshooter.handle(acquisition_error(3))
         assert ready.state.shutdown_pending
         assert not ready.state.shutdown_close_dome
         assert not ready.state.enabled
@@ -330,33 +323,34 @@ class TestAcquisitionFailed:
         )
         assert api.requests.count("PUT /tile_status") == 0
 
+    async def test_power_cycle_error(
+        self,
+        ready: Overwatcher,
+        pings: set[str],
+        api: SimulatedAPI,
+    ) -> None:
+        """Other errors handling the cameras are ignored, and disable the tile."""
+
+        pings.add("10.8.38.111")
+        api.fail("GET /macros/power_cycle_ag_cameras")
+
+        assert await ready.troubleshooter.handle(acquisition_error())
+        assert not ready.state.shutdown_pending
+        assert api.requests.count("PUT /tile_status") == 1
+
     async def test_power_cycle_fails(
         self,
         ready: Overwatcher,
         pings: set[str],
         api: SimulatedAPI,
     ) -> None:
-        """An error while handling the cameras is ignored, and disables the tile."""
-
         pings.add("10.8.38.111")
         api.tasks("GET /macros/power_cycle_ag_cameras")
 
-        assert await ready.troubleshooter.handle(acquisition_error())
-        assert not ready.state.shutdown_pending
-        assert api.requests.count("PUT /tile_status") == 1
-
-    @bug("critical errors with the cameras are caught, so it continues observing")
-    async def test_power_cycle_fails_is_critical(
-        self,
-        ready: Overwatcher,
-        pings: set[str],
-        api: SimulatedAPI,
-    ) -> None:
-        pings.add("10.8.38.111")
-        api.tasks("GET /macros/power_cycle_ag_cameras")
-
-        await ready.troubleshooter.handle(acquisition_error())
+        assert not await ready.troubleshooter.handle(acquisition_error())
         assert ready.state.shutdown_pending
+        assert not ready.state.enabled
+        assert api.requests.count("PUT /tile_status") == 0
 
     async def test_power_cycle_times_out(
         self, ready: Overwatcher, pings: set[str], api: SimulatedAPI, clock: Clock
