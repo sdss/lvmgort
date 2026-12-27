@@ -499,7 +499,7 @@ class ObserverOverwatcher(OverwatcherModule):
             # Do not set shutdown_pending until here to prevent the
             # main overwatcher task cancelling the last exposure and
             # various recursion problems.
-            self.overwatcher.state.shutdown_pending = True
+            self.overwatcher.schedule_shutdown()
 
     async def should_focus(self, force: bool = False, is_error: bool = False) -> bool:
         """Determines whether we should perform a focus sweep."""

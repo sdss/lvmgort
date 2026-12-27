@@ -308,6 +308,19 @@ class TestMainTask:
         await clock.advance(1200)
         assert "OPEN" in lvm.dome
 
+    async def test_schedule_shutdown(self, ready: Overwatcher) -> None:
+        """A pending shutdown that closes the dome is not overridden."""
+
+        ready.schedule_shutdown(close_dome=False)
+        assert ready.state.shutdown_pending
+        assert not ready.state.shutdown_close_dome
+
+        ready.schedule_shutdown()
+        assert ready.state.shutdown_close_dome
+
+        ready.schedule_shutdown(close_dome=False)
+        assert ready.state.shutdown_close_dome
+
     async def test_shutdown_pending(
         self, running: Overwatcher, dome_open: None, lvm: SimulatedLVM, clock: Clock
     ) -> None:

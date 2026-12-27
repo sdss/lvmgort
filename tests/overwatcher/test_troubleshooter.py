@@ -48,20 +48,6 @@ def cleanups(
     return calls
 
 
-@pytest.fixture()
-def shutdowns(
-    ready: Overwatcher, monkeypatch: pytest.MonkeyPatch
-) -> list[tuple[Any, dict[str, Any]]]:
-    calls = []
-
-    async def shutdown(reason=None, **kwargs):
-        calls.append((reason, kwargs))
-
-    monkeypatch.setattr(ready, "shutdown", shutdown)
-
-    return calls
-
-
 def acquisition_error(tile_id: int | None = 1234):
     return GortError(
         "Acquisition failed.",
@@ -112,19 +98,21 @@ async def test_string(ready: Overwatcher, cleanups: list[dict[str, Any]]) -> Non
 async def test_repeated_errors(
     ready: Overwatcher,
     cleanups: list[dict[str, Any]],
-    shutdowns: list[tuple[Any, dict[str, Any]]],
-    clock: Clock,
+    notifications: Notifications,
 ) -> None:
     """The telescopes are homed the second time, and the fourth it shuts down."""
 
     for ii in range(4):
         # The observe loop resets the errors only after a successful observation.
-        assert await ready.troubleshooter.handle("It failed.")
+        assert await ready.troubleshooter.handle("It failed.") is (ii < 3)
         for error in ready.troubleshooter.error_tracking.values():
             error["count"] = ii + 1
 
-    assert [call["home_telescopes"] for call in cleanups] == [False, True, True, True]
-    assert shutdowns == [("Unhandled errors", {"close_dome": False})]
+    assert [call["home_telescopes"] for call in cleanups] == [False, True, True]
+    assert notifications.matching("CRITICAL Shutting down due to critical error")
+    assert ready.state.shutdown_pending
+    assert not ready.state.shutdown_close_dome
+    assert not ready.state.enabled
 
 
 @bug("handle() resets the counts when it ends, so an error is always the first one")
@@ -263,10 +251,9 @@ class TestAcquisitionFailed:
     async def test_many_failures(
         self,
         ready: Overwatcher,
-        shutdowns: list[tuple[Any, dict[str, Any]]],
         notifications: Notifications,
     ) -> None:
-        """The Overwatcher is disabled, leaving the dome open."""
+        """The Overwatcher is disabled and the main task will run the shutdown."""
 
         error = acquisition_error()
         ts = ready.troubleshooter
@@ -278,7 +265,9 @@ class TestAcquisitionFailed:
         }
 
         assert not await ts.handle(error)
-        assert shutdowns == [(None, {"disable_overwatcher": True, "close_dome": False})]
+        assert ready.state.shutdown_pending
+        assert not ready.state.shutdown_close_dome
+        assert not ready.state.enabled
         assert notifications.matching("CRITICAL Shutting down due to critical error")
 
     async def test_cameras_not_responding(
@@ -346,7 +335,6 @@ class TestAcquisitionFailed:
         ready: Overwatcher,
         pings: set[str],
         api: SimulatedAPI,
-        shutdowns: list[tuple[Any, dict[str, Any]]],
     ) -> None:
         """An error while handling the cameras is ignored, and disables the tile."""
 
@@ -354,7 +342,7 @@ class TestAcquisitionFailed:
         api.tasks("GET /macros/power_cycle_ag_cameras")
 
         assert await ready.troubleshooter.handle(acquisition_error())
-        assert shutdowns == []
+        assert not ready.state.shutdown_pending
         assert api.requests.count("PUT /tile_status") == 1
 
     @bug("critical errors with the cameras are caught, so it continues observing")
@@ -363,13 +351,12 @@ class TestAcquisitionFailed:
         ready: Overwatcher,
         pings: set[str],
         api: SimulatedAPI,
-        shutdowns: list[tuple[Any, dict[str, Any]]],
     ) -> None:
         pings.add("10.8.38.111")
         api.tasks("GET /macros/power_cycle_ag_cameras")
 
         await ready.troubleshooter.handle(acquisition_error())
-        assert len(shutdowns) == 1
+        assert ready.state.shutdown_pending
 
     async def test_power_cycle_times_out(
         self, ready: Overwatcher, pings: set[str], api: SimulatedAPI, clock: Clock

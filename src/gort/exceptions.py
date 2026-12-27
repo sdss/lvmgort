@@ -59,7 +59,11 @@ class OverwatcherError(GortError):
 
 
 class TroubleshooterCriticalError(OverwatcherError):
-    """A critical error in the troubleshooter that will shut down the system."""
+    """A critical error in the troubleshooter that will shut down the system.
+
+    The dome is closed if ``close_dome=True`` or if the conditions are unsafe.
+
+    """
 
     def __init__(self, *args, close_dome: bool = False, **kwargs):
         self.close_dome = close_dome

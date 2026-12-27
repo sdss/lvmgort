@@ -16,6 +16,8 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import pytest
 
+from gort.exceptions import TroubleshooterCriticalError
+
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Callable
@@ -190,3 +192,65 @@ async def test_engineering_mode_opening(
     assert "CLOSED" in lvm.dome
     assert not overwatcher.state.observing
     assert overwatcher.state.enabled
+
+
+@pytest.mark.parametrize(
+    "alerts,error_closes,closed",
+    [
+        ({}, False, False),
+        ({}, True, True),
+        ({"wind_alert": True}, False, True),
+        ({"wind_alert": True, "e_stops": True}, False, False),
+    ],
+)
+async def test_troubleshooter_critical_error(
+    night: Callable[..., Any],
+    overwatcher: Overwatcher,
+    api: SimulatedAPI,
+    clock: Clock,
+    lvm: SimulatedLVM,
+    monkeypatch: pytest.MonkeyPatch,
+    notifications: Notifications,
+    alerts: dict[str, bool],
+    error_closes: bool,
+    closed: bool,
+) -> None:
+    """The shutdown completes, and closes the dome only if it is unsafe."""
+
+    await night(1)
+    await clock.advance(1500)
+    assert overwatcher.state.observing
+    assert "OPEN" in lvm.dome
+
+    async def observe_tile(**_: Any) -> None:
+        raise ValueError("It failed.")
+
+    async def handle(_: Any) -> None:
+        # The conditions change at the same time as the error.
+        api.alerts.update(alerts)
+        await overwatcher.alerts.update_status()
+        raise TroubleshooterCriticalError("Critical.", close_dome=error_closes)
+
+    cleanup = overwatcher.troubleshooter.recipes["cleanup"]
+    monkeypatch.setattr(cleanup, "handle", handle)
+    monkeypatch.setattr(overwatcher.gort.observer, "observe_tile", observe_tile)
+
+    # Wait until the current tile completes and the next one fails.
+    for _ in range(200):
+        await clock.advance(10)
+        if notifications.matching("CRITICAL Shutting down due to critical error"):
+            break
+
+    # The safety module would take at least five minutes to close the dome.
+    await clock.advance(240)
+
+    assert notifications.matching("INFO Shutdown complete.")
+    assert ("CLOSED" in lvm.dome) is closed
+    assert not overwatcher.observer.is_observing
+    assert not overwatcher.state.enabled
+    assert not overwatcher.state.shutdown_pending
+    assert overwatcher.state.shutdown_close_dome
+
+    # It does not start again.
+    await clock.advance(600)
+    assert not overwatcher.observer.is_observing

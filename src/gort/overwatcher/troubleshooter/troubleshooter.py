@@ -191,13 +191,24 @@ class Troubleshooter:
         except TroubleshooterCriticalError as err:
             await self.notify(
                 "Shutting down due to critical error while "
-                f"troubleshooting: {decap(err)}",
+                f"troubleshooting: {decap(err, add_period=True)} "
+                + (
+                    "The dome will be closed."
+                    if err.close_dome
+                    else "The dome will be closed only if the conditions are unsafe."
+                ),
                 level="critical",
             )
-            await self.overwatcher.shutdown(
-                disable_overwatcher=True,
-                close_dome=err.close_dome,
-            )
+
+            # We are usually inside the observing loop, so we cannot call shutdown()
+            # here. Disable the Overwatcher now so that the loop does not restart, and
+            # let the main task run the shutdown.
+            self.overwatcher.schedule_shutdown(close_dome=err.close_dome)
+            self.overwatcher.observer.cancel()
+
+            if self.overwatcher.state.enabled:
+                self.overwatcher.state.enabled = False
+                await self.notify("The Overwatcher has been disabled.")
 
         finally:
             await self.reset()
