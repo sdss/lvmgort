@@ -226,23 +226,69 @@ class TestShutdown:
     async def test_dome_fails(
         self, gort: Gort, lvm: SimulatedLVM, sent: SentCommands
     ) -> None:
-        """If the dome does not close, the telescopes are parked."""
+        """If the dome does not close it tries again, and then parks the telescopes."""
 
         sent.fail("lvmecp dome close")
         with pytest.raises(RuntimeError, match="There were errors"):
             await gort.shutdown()
         assert "OPEN" in lvm.dome
+        assert len(sent.matching("dome close")) == 2
         assert len(sent.matching("goto")) == 4
 
-    @bug("it does not try to close again without parking, contrary to its docs")
+    @pytest.mark.parametrize("park_telescopes", [True, False])
     async def test_park_fails(
-        self, gort: Gort, lvm: SimulatedLVM, sent: SentCommands
+        self,
+        gort: Gort,
+        lvm: SimulatedLVM,
+        sent: SentCommands,
+        logs: LogRecorder,
+        park_telescopes: bool,
     ) -> None:
+        """If the telescopes cannot be parked, it closes the dome anyway."""
+
         lvm.mounts["sci"].update(altitude_degs=50.0)
         sent.fail("lvm.sci.pwi goto")
-        with pytest.raises((RuntimeError, GortError)):
-            await gort.shutdown()
+
+        shutdown = gort.shutdown(park_telescopes=park_telescopes, additional_close=True)
+        if park_telescopes:
+            with pytest.raises(RuntimeError, match="There were errors"):
+                await shutdown
+        else:
+            await shutdown
+
         assert "CLOSED" in lvm.dome
+        assert "ERROR Failed to close the dome" in logs
+        # The additional close is not skipped.
+        assert sent.matching("dome close") == [
+            "lvmecp dome close",
+            "lvmecp dome close --force",
+        ]
+
+    async def test_park_times_out(self, gort: Gort, lvm: SimulatedLVM) -> None:
+        lvm.mounts["sci"].update(altitude_degs=50.0)
+        lvm.slew_time = 1000
+        await gort.shutdown(park_telescopes=False)
+        assert "CLOSED" in lvm.dome
+
+    async def test_dome_recovers(
+        self, gort: Gort, lvm: SimulatedLVM, sent: SentCommands
+    ) -> None:
+        """If the second attempt to close works, the recipe does not fail."""
+
+        sent.fail("lvmecp dome close", times=1)
+        await gort.shutdown()
+        assert "CLOSED" in lvm.dome
+        assert len(sent.matching("dome close")) == 2
+
+    async def test_local(
+        self, gort: Gort, lvm: SimulatedLVM, sent: SentCommands
+    ) -> None:
+        """The dome is never moved in local mode."""
+
+        lvm.safety.add("LOCAL")
+        with pytest.raises(RuntimeError, match="There were errors"):
+            await gort.shutdown()
+        assert sent.matching("dome close") == []
 
 
 class TestCleanup:
