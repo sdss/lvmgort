@@ -283,12 +283,12 @@ class RemoteCommand:
 
         reply_error = error.reply.get("error")
         error_message = f" {reply_error!s}" if reply_error is not None else ""
-        if not error_message.endswith("."):
+        if error_message and not error_message.endswith("."):
             error_message += "."
 
         self._remote_actor.client.log.warning(
             f"Actor {actor!r} failed executing command "
-            f"{command_name!r}.{error_message}. Retrying.",
+            f"{command_name!r}.{error_message} Retrying.",
         )
 
 

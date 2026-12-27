@@ -164,7 +164,11 @@ class GortClient(AMQPClient):
             path = path.format(SJD=sjd)
 
             try:
-                log.start_file_logger(str(path), rotating=False, mode="a")
+                # If it fails start_file_logger() only issues a warning. Raise it.
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error", RuntimeWarning)
+                    log.start_file_logger(str(path), rotating=False, mode="a")
+
                 log.debug("Starting GORT.")
                 log.debug(f"Configuration file: {config._CONFIG_FILE or 'N/A'}")
                 log.debug(f"Logging to {path!s}")
@@ -197,10 +201,13 @@ class GortClient(AMQPClient):
         except TypeError as err:
             if "is not JSON serializable" in str(err):
                 self.log.error(
-                    f"Failed to notify event {event.name}: payload is not"
+                    f"Failed to notify event {event.name}: payload is not "
                     "serialisable. The event will be emitted without payload."
                 )
                 await send_event(event)
+            else:
+                # Do not raise. Failing to notify must not interrupt other tasks.
+                self.log.error(f"Failed to notify event {event.name}: {err}")
 
     def exception_handler(
         self,

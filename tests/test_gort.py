@@ -28,7 +28,6 @@ from gort.exceptions import (
 )
 from gort.tile import Tile
 
-from .markers import bug
 from .services import SimulatedEvents
 from .simulation import Clock, SentCommands, SimulatedAPI, SimulatedLVM
 
@@ -90,16 +89,20 @@ class TestLog:
         gort.log.debug("Hello")
         assert "Hello" in (tmp_path / "gort-61055.log").read_text()
 
-    @bug("if the log cannot be created, the temporary file is never used")
-    def test_fallback(self, config: Any) -> None:
-        """``sdsstools`` catches the error, so ``gort`` does not know that it failed."""
+    def test_fallback(self, config: Any, capsys: pytest.CaptureFixture[str]) -> None:
+        """If the log file cannot be created a temporary one is used."""
 
         config["logging"]["path"] = "/dev/null/gort.log"
-        log_path = GortClient().get_log_path()
+        gort = GortClient()
+        assert "Failed starting file logging" in capsys.readouterr().out
+
+        log_path = gort.get_log_path()
         assert log_path is not None
 
         path = pathlib.Path(log_path)
         assert path.name.startswith("gort-") and path.exists()
+        gort.log.debug("Hello")
+        assert "Hello" in path.read_text()
         path.unlink()
 
     def test_path(self, tmp_path: pathlib.Path) -> None:
@@ -194,7 +197,6 @@ class TestEvents:
         assert sent == [Event.ERROR]
         assert "ERROR Failed to notify event ERROR" in logs
 
-    @bug("other TypeErrors when emitting an event are ignored silently")
     async def test_type_error(
         self, gort_client: Gort, logs: LogRecorder, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -202,11 +204,8 @@ class TestEvents:
             raise TypeError("Something else")
 
         monkeypatch.setattr("gort.gort.send_event", send_event)
-        try:
-            await gort_client.notify_event(Event.ERROR)
-        except TypeError:
-            return
-        assert "Something else" in logs
+        await gort_client.notify_event(Event.ERROR)
+        assert "ERROR Failed to notify event ERROR: Something else" in logs
 
 
 class TestObserve:

@@ -23,7 +23,6 @@ import pytest
 from gort import Gort, tools
 from gort.exceptions import ErrorCode, GortError
 
-from .markers import bug
 from .services import SimulatedDatabase, SimulatedRedis
 from .simulation import Clock, SentCommands, SimulatedAPI, SimulatedLVM
 
@@ -582,9 +581,20 @@ class TestGuiderMonitor:
         assert df is not None and set(df["telescope"]) == {"sci"}
         assert list(monitor.to_header()) == ["GSCIFR0", "GSCIFRN"]
 
-    @bug("to_header() fails with the monitors of the guiders, which use the short name")
-    async def test_guider_header(self, gort_client: Gort) -> None:
-        assert gort_client.guiders.sci.guider_monitor.to_header() == {}
+    async def test_guider_header(self, gort_client: Gort, lvm: SimulatedLVM) -> None:
+        """The monitors of the guiders use the short name of the telescope."""
+
+        monitor = gort_client.guiders.sci.guider_monitor
+        assert monitor.to_header() == {}
+
+        monitor.start_monitoring()
+        for _ in range(2):
+            await lvm.guider_frame("sci", 1)
+            await lvm.guider_frame("spec", 1)
+        await asyncio.sleep(0.1)
+        header = monitor.to_header()
+        assert list(header) == ["GSCIFR0", "GSCIFRN"]
+        assert (header["GSCIFR0"][0], header["GSCIFRN"][0]) == (1, 2)
 
     async def test_header(
         self, monitor: tools.GuiderMonitor, lvm: SimulatedLVM
