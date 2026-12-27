@@ -211,6 +211,33 @@ class TestMainTask:
         assert "OPEN" in lvm.dome
         assert not running.state.enabled
 
+    @pytest.mark.parametrize("alert", ["rain", "wind_alert"])
+    @pytest.mark.parametrize("enabled", [True, False])
+    async def test_engineering_mode(
+        self,
+        running: Overwatcher,
+        dome_open: None,
+        api: SimulatedAPI,
+        lvm: SimulatedLVM,
+        clock: Clock,
+        alert: str,
+        enabled: bool,
+    ) -> None:
+        """The dome is closed in unsafe conditions even in engineering mode."""
+
+        await running.gort.enclosure.status()
+        running.state.enabled = enabled
+
+        api.alerts["engineering_override"] = True
+        await clock.advance(120)
+        assert "OPEN" in lvm.dome
+
+        # The safety module would take at least five minutes.
+        api.alerts[alert] = True
+        await clock.advance(240)
+        assert not running.state.safe
+        assert "CLOSED" in lvm.dome
+
     @pytest.mark.parametrize("alert,level", [(None, "WARNING"), ("rain", "CRITICAL")])
     async def test_dome_locked(
         self,

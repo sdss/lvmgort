@@ -95,6 +95,20 @@ async def test_e_stops(
     assert sent.matching("dome close") == []
 
 
+async def test_engineering_mode(
+    monitor: Any, api: SimulatedAPI, clock: Clock, lvm: SimulatedLVM
+) -> None:
+    """Engineering mode does not prevent closing the dome."""
+
+    api.alerts["engineering_override"] = True
+    await clock.advance(1200)
+    assert "OPEN" in lvm.dome
+
+    api.alerts["wind_alert"] = True
+    await clock.advance(480)
+    assert "CLOSED" in lvm.dome
+
+
 async def test_works_in_local_mode(
     monitor: Any, api: SimulatedAPI, clock: Clock, lvm: SimulatedLVM, sent: SentCommands
 ) -> None:
@@ -365,8 +379,11 @@ class TestNoData:
         await clock.advance(170)
         assert len(sent.matching("dome close")) == 1
 
-    @pytest.mark.parametrize("alert", ["e_stops", "engineering_override"])
-    async def test_no_close(
+    @pytest.mark.parametrize(
+        "alert,closes",
+        [("e_stops", False), ("engineering_override", True)],
+    )
+    async def test_alert_before_losing_data(
         self,
         monitor: Any,
         api: SimulatedAPI,
@@ -374,14 +391,15 @@ class TestNoData:
         sent: SentCommands,
         notifications: Notifications,
         alert: str,
+        closes: bool,
     ) -> None:
-        """With the e-stops or in engineering mode there is only a notification."""
+        """With the e-stops there is only a notification."""
 
         api.alerts[alert] = True
         await clock.advance(60)
         sent.fail("lvmecp status")
         await clock.advance(1800)
-        assert sent.matching("dome close") == []
+        assert bool(sent.matching("dome close")) is closes
         assert len(notifications.matching("CRITICAL")) == 1
 
 

@@ -131,9 +131,8 @@ class SafetyMonitorTask(OverwatcherModuleTask["SafetyOverwatcher"]):
             )
 
         # Without data we cannot tell if the dome is open, so do not close it if the
-        # last we knew is that the e-stops are in or that engineering mode is enabled.
-        no_close = ActiveAlert.E_STOPS | ActiveAlert.ENGINEERING_OVERRIDE
-        if not unsafe and (not no_data or alerts & no_close):
+        # last we knew is that the e-stops are in.
+        if not unsafe and (not no_data or alerts & ActiveAlert.E_STOPS):
             self.n_close_failures = 0
             self.closing_since = None
             return self.INTERVAL

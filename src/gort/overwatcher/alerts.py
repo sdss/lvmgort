@@ -82,7 +82,7 @@ class ActiveAlert(enum.Flag):
     UNKNOWN = enum.auto()
 
     ALWAYS_CLOSE = HUMIDITY | DEW_POINT | WIND | RAIN
-    NO_CLOSE = DOOR | E_STOPS | ENGINEERING_OVERRIDE
+    NO_CLOSE = DOOR | E_STOPS
 
 
 ACTIVE_ALARM_DESCRIPTIONS: dict[ActiveAlert, str] = {
@@ -290,11 +290,11 @@ class AlertsOverwatcher(OverwatcherModule):
                 )
                 active_alerts |= ActiveAlert.IDLE
 
-        # If the engineering mode is enabled, we assume it's safe.
+        # The engineering mode is reported but it does not change whether it is safe.
+        # In unsafe conditions the dome is closed, and not opened, as usual.
         if self.state.engineering_override:
             self.log.warning("Engineering mode is enabled.")
             active_alerts |= ActiveAlert.ENGINEERING_OVERRIDE
-            is_safe = True
 
         return is_safe, active_alerts
 

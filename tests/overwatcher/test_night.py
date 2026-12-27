@@ -164,3 +164,29 @@ async def test_alerts_time_out(
     await clock.advance(600)
     assert "OPEN" in lvm.dome
     assert overwatcher.state.observing
+
+
+async def test_engineering_mode_opening(
+    night: Callable[..., Any],
+    overwatcher: Overwatcher,
+    api: SimulatedAPI,
+    clock: Clock,
+    lvm: SimulatedLVM,
+) -> None:
+    """Engineering mode does not prevent opening, but it does not override alerts."""
+
+    api.alerts.update(wind_alert=True, engineering_override=True)
+    await night(1)
+    await clock.advance(1200)
+    assert "CLOSED" in lvm.dome
+
+    api.alerts["wind_alert"] = False
+    await clock.advance(900)
+    assert "OPEN" in lvm.dome
+    assert overwatcher.state.observing
+
+    api.alerts["wind_alert"] = True
+    await clock.advance(600)
+    assert "CLOSED" in lvm.dome
+    assert not overwatcher.state.observing
+    assert overwatcher.state.enabled

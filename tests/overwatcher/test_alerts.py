@@ -73,16 +73,18 @@ async def test_dome_locked(ready: Overwatcher, clock: Clock) -> None:
     assert await update(ready, clock) == (False, ActiveAlert.DOME_LOCKED)
 
 
-async def test_engineering_override_is_always_safe(
-    ready: Overwatcher, api: SimulatedAPI, clock: Clock
+@pytest.mark.parametrize("rain", [True, False])
+async def test_engineering_override(
+    ready: Overwatcher, api: SimulatedAPI, clock: Clock, rain: bool
 ) -> None:
-    """The override ignores all the alerts, including the rain."""
+    """The override is reported, but it does not make it safe."""
 
-    api.alerts.update(rain=True, engineering_override=True)
+    api.alerts.update(rain=rain, engineering_override=True)
 
-    safe, alerts = await update(ready, clock)
-    assert safe
-    assert alerts == ActiveAlert.RAIN | ActiveAlert.ENGINEERING_OVERRIDE
+    alerts = ActiveAlert.ENGINEERING_OVERRIDE
+    if rain:
+        alerts |= ActiveAlert.RAIN
+    assert await update(ready, clock) == (not rain, alerts)
 
 
 @pytest.mark.parametrize("network", ["lco", "internet"])

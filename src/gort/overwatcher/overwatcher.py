@@ -223,7 +223,7 @@ class OverwatcherMainTask(OverwatcherTask):
         # one of the list that always forces the dome to close.
         close_dome = ow.state.enabled or bool(alerts_status & ActiveAlert.ALWAYS_CLOSE)
 
-        # If we have a no-close alert (e-stops or local mode), we don't close the dome.
+        # If we have a no-close alert (e-stops or door), we don't close the dome.
         if bool(alerts_status & ActiveAlert.NO_CLOSE):
             close_dome = False
 
