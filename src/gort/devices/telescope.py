@@ -503,6 +503,9 @@ class Telescope(GortDevice):
     async def init(self):
         """Determines the initial state of the telescope."""
 
+        # Get the version of the actor.
+        await super().init()
+
         # If the axes are enabled, we assume the telescope is homed.
         if not self.is_homed and (await self.is_ready()):
             self.is_homed = True

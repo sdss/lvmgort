@@ -18,7 +18,6 @@ from gort.devices.nps import NPS
 from gort.devices.spec import Spectrograph
 from gort.exceptions import GortError, GortWarning
 
-from ..markers import bug
 from ..simulation import Clock, SentCommands, SimulatedAPI, SimulatedLVM
 
 
@@ -35,7 +34,6 @@ class TestDevice:
         await guider.init()
         assert guider.version == Version("1.2.3")
 
-    @bug("the version of the telescope actors is never retrieved")
     async def test_telescope_version(self, gort_client: Gort) -> None:
         assert gort_client.telescopes.sci.version == Version("1.2.3")
 

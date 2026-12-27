@@ -186,6 +186,8 @@ class AG(GortDevice):
     async def check_camera(self, ping: bool = True, status: bool = True):
         """Checks that the AG cameras are responding.
 
+        The cameras that are marked as offline in the configuration are ignored.
+
         Parameters
         ----------
         ping
@@ -200,30 +202,35 @@ class AG(GortDevice):
 
         failed: set[str] = set()
 
+        cameras = {
+            name: ip
+            for side, ip in self.ips.items()
+            if ip is not None
+            and (name := f"{self.name}-{side}") not in self.offline_cameras
+        }
+
         if ping:
-            for side, ip in self.ips.items():
-                name = f"{self.name}-{side}"
-
-                if ip is None:
-                    continue
-
+            for name, ip in cameras.items():
                 if not await ping_host(ip):
                     self.write_to_log(f"AG {name} did not ping.", "warning")
                     failed.add(name)
                 else:
                     self.write_to_log(f"AG {name} pinged back.", "debug")
 
-        if status:
+        # Skip the status only if all the cameras are offline, not if their IPs are
+        # not configured.
+        all_offline = len(cameras) == 0 and len(self.offline_cameras) > 0
+        if status and not all_offline:
             try:
                 await self.status()
             except Exception:
-                failed.update(self.ips.keys())
+                failed.update(cameras or [self.name])
 
         if len(failed) == 0:
             return True
 
         raise GortDeviceError(
-            f"The following AG cameras are not responding: {', '.join(failed)}."
+            f"The following AG cameras are not responding: {', '.join(sorted(failed))}."
         )
 
 
