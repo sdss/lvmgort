@@ -36,6 +36,10 @@
   * Fix `Overwatcher.cancel()`, which failed and did not stop the tasks of the observer and calibrations modules. It now also stops the observing loop.
   * Fix the recovery of missing calibrations after observing. It skipped the calibrations that failed or that need the dome closed, considered that it was too late to take them, and reported as failed those that were recovered. The calibrations are now taken in the background, since they can take longer than the ten minutes allowed for the daily tasks.
   * Do not recover disabled calibrations, and turn off the lamps after the recovery.
+* [#66](https://github.com/sdss/lvmgort/pull/66):
+  * Exposures with `async_readout` now complete, with `error=True`, if the readout or the verification of the files fails. Before, they never completed. The error is logged and an error event is emitted.
+  * Fix observing tiles without sky positions, which failed when registering the exposure.
+  * Fix observing a second dither position of tiles without standards.
 * Fix the safety task of the Overwatcher, which stopped protecting the dome after several failures. It now never ends, closes the dome if there is no safety data for three minutes, and keeps trying to close the dome until it succeeds or the conditions are safe.
 * Keep the last known alerts if the request for the alerts times out or does not include the weather, instead of considering that it is safe. If there is no new data for three minutes (before, five) it is considered unsafe.
 * Engineering mode no longer overrides the alerts. In unsafe conditions the Overwatcher does not open the dome or observe, and closes the dome if it is open, regardless of engineering mode.
