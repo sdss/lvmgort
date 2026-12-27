@@ -99,8 +99,8 @@ class SimulatedDatabase:
         "gortdb.event": "date, event, payload",
         "lvmopsdb.dither": "pk, tile_id, position",
         "lvmopsdb.completion_status": "pk, dither_pk, done",
-        "lvmopsdb.sky": "pk, ra, dec",
-        "lvmopsdb.standard": "pk, ra, dec",
+        "lvmopsdb.sky": "pk, ra, dec, name",
+        "lvmopsdb.standard": "pk, ra, dec, source_id",
         "catalogdb.gaia_dr3_source": "source_id, ra, dec, phot_g_mean_mag",
     }
 

@@ -31,7 +31,6 @@ from gort.tile import (
     Tile,
 )
 
-from .markers import bug
 from .services import SimulatedDatabase
 from .simulation import Clock, SimulatedAPI
 
@@ -47,10 +46,10 @@ def skies(database: SimulatedDatabase) -> SimulatedDatabase:
 
     database.insert(
         "lvmopsdb.sky",
-        (1, 100.0, -35.0),
-        (2, *NOT_VISIBLE),
-        (3, 90.0, -10.0),
-        (4, 100.5, -35.0),
+        (1, 100.0, -35.0, "first"),
+        (2, *NOT_VISIBLE, "not-visible"),
+        (3, 90.0, -10.0, None),
+        (4, 100.5, -35.0, "closest"),
     )
     return database
 
@@ -110,6 +109,13 @@ class TestDatabaseCoordinates:
     def test_closest(self, skies: SimulatedDatabase) -> None:
         coords = SkyCoordinates.from_science_coordinates(ScienceCoordinates(101, -35))
         assert (coords.ra, coords.dec) == pytest.approx((100.5, -35))
+        assert (coords.pk, coords.name) == (4, "closest")
+
+    def test_standard(self, database: SimulatedDatabase) -> None:
+        database.insert("lvmopsdb.standard", (7, *NOT_VISIBLE, 1), (8, *VISIBLE, 2))
+        sci = ScienceCoordinates(*VISIBLE)
+        coords = StandardCoordinates.from_science_coordinates(sci)
+        assert (coords.pk, coords.source_id) == (8, 2)
 
     def test_exclude(self, skies: SimulatedDatabase) -> None:
         """The positions at less than one degree are excluded."""
@@ -119,6 +125,7 @@ class TestDatabaseCoordinates:
             exclude_coordinates=[(100.0, -35.0)],
         )
         assert (coords.ra, coords.dec) == pytest.approx((90, -10))
+        assert (coords.pk, coords.name) == (3, None)
 
     def test_not_visible(self, skies: SimulatedDatabase) -> None:
         sci = ScienceCoordinates(*NOT_VISIBLE)
@@ -135,7 +142,6 @@ class TestDatabaseCoordinates:
                 ScienceCoordinates(101, -35), exclude_coordinates=exclude
             )
 
-    @bug("the sky and standard positions are cached, but the query always runs")
     def test_cache(self, skies: SimulatedDatabase) -> None:
         sci = ScienceCoordinates(101, -35)
         SkyCoordinates.from_science_coordinates(sci)
@@ -151,13 +157,12 @@ class TestDatabaseCoordinates:
         coords.verify_and_replace()
         assert coords.is_observable()
 
-    @bug("a sky position that is replaced keeps the name and pk of the original")
     def test_verify_name(self, skies: SimulatedDatabase) -> None:
         coords = SkyCoordinates(*NOT_VISIBLE, name="original")
         coords.pk = 2
         coords.verify_and_replace()
-        assert coords.name != "original"
-        assert coords.pk != 2
+        assert coords.is_observable()
+        assert (coords.pk, coords.name) in [(1, "first"), (3, None), (4, "closest")]
 
 
 class TestStandards:
@@ -328,12 +333,15 @@ class TestFromScheduler:
             Tile.from_scheduler()
         assert err.value.error_code == ErrorCode.SCHEDULER_CANNOT_FIND_TILE
 
-    @bug("a tile cannot be created from coordinates with the scheduler")
-    def test_coordinates(self) -> None:
+    def test_coordinates(self, api: SimulatedAPI) -> None:
         """``observe_tile(ra, dec)`` uses it, since ``use_scheduler=True``."""
 
         tile = Tile.from_scheduler(ra=95, dec=-30, pa=5)
-        assert tile.sci_coords.ra == 95
+        assert (tile.sci_coords.ra, tile.sci_coords.pa) == (95, 5)
+        assert tile.tile_id is None
+        assert not tile.reobserved and not tile.ancillary
+        assert len(tile.spec_coords) == 12
+        assert api.params("GET /cals") == [{"ra": "95", "dec": "-30"}]
 
     def test_tile_id(self) -> None:
         with pytest.raises(GortNotImplemented):
@@ -361,7 +369,9 @@ class TestFromCoordinates:
         assert tile.spec_coords == []
         assert api.requests == []
 
-    @bug("it fails if the scheduler returns fewer than 12 standards")
-    def test_few_standards(self, api: SimulatedAPI) -> None:
-        api.calibrators = api.get_calibrators(5)
-        assert len(Tile.from_coordinates(*VISIBLE).spec_coords) == 5
+    @pytest.mark.parametrize("n_standards,expected", [(0, 0), (5, 5), (15, 12)])
+    def test_few_standards(
+        self, api: SimulatedAPI, n_standards: int, expected: int
+    ) -> None:
+        api.calibrators = api.get_calibrators(n_standards)
+        assert len(Tile.from_coordinates(*VISIBLE).spec_coords) == expected

@@ -156,10 +156,18 @@ class TestObserveTile:
         assert observer.tile.tile_id == 1234
         assert repr(observer) == "<GortObserver (tile_id=1234)>"
 
-    async def test_coordinates(self, observer: GortObserver) -> None:
-        await observer.observe_tile(
-            ra=95, dec=-30, use_scheduler=False, run_cleanup=False, exposure_time=10
+    @pytest.mark.parametrize("use_scheduler", [True, False])
+    async def test_coordinates(
+        self, observer: GortObserver, use_scheduler: bool
+    ) -> None:
+        success, _ = await observer.observe_tile(
+            ra=95,
+            dec=-30,
+            use_scheduler=use_scheduler,
+            run_cleanup=False,
+            exposure_time=10,
         )
+        assert success
         assert observer.tile.tile_id is None
 
     async def test_invalid(self, observer: GortObserver) -> None:

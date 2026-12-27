@@ -50,6 +50,11 @@
   * `GuiderSet.focus()` now returns `False` if any of the telescopes fails to focus. Add the option `telescopes` to focus only some of them.
   * If any telescope fails to focus, the Overwatcher repeats the focus sweep once and then continues observing with a warning. It waits `overwatcher.observer.focus.retry_interval` seconds before trying another sweep, instead of doing it before each tile. The sky telescopes without working cameras are not focused.
   * Fix the conversion of negative declinations in `radec_sexagesimal_to_decimal()`. The seconds had the wrong sign, and declinations between -1 and 0 degrees were positive.
+* [#69](https://github.com/sdss/lvmgort/pull/69):
+  * Fix creating a tile from RA/Dec coordinates with the scheduler, for example with `observe_tile(ra=..., dec=...)`.
+  * Fix creating a tile from coordinates if there are fewer than 12 standards available.
+  * Sky positions selected from the database, including those that replace one that is not visible, now have the correct name and primary key. The query is only run once.
+  * Fix reading the fibre map if PyYAML is built without `libyaml`.
 * Fix the safety task of the Overwatcher, which stopped protecting the dome after several failures. It now never ends, closes the dome if there is no safety data for three minutes, and keeps trying to close the dome until it succeeds or the conditions are safe.
 * Keep the last known alerts if the request for the alerts times out or does not include the weather, instead of considering that it is safe. If there is no new data for three minutes (before, five) it is considered unsafe.
 * Engineering mode no longer overrides the alerts. In unsafe conditions the Overwatcher does not open the dome or observe, and closes the dome if it is open, regardless of engineering mode.
