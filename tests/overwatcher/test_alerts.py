@@ -116,27 +116,69 @@ async def test_connectivity_timeout_counts_as_failure(
     assert not safe
 
 
-async def test_summary_timeout_is_an_empty_summary(
-    ready: Overwatcher, api: SimulatedAPI, clock: Clock, logs: LogRecorder
+@pytest.mark.parametrize("rain", [True, False])
+@pytest.mark.parametrize("failure", ["time_out", "error", "incomplete"])
+async def test_failure_keeps_alerts(
+    ready: Overwatcher,
+    api: SimulatedAPI,
+    clock: Clock,
+    failure: str,
+    rain: bool,
 ) -> None:
-    """The previous alerts are lost: until the data is marked unavailable it is safe."""
+    """The last known alerts are used until the data is marked as unavailable."""
 
-    api.alerts["rain"] = True
+    api.alerts["rain"] = rain
+    assert (await update(ready, clock))[0] is not rain
+
+    if failure == "incomplete":
+        api.alerts["rain"] = None
+        await ready.alerts.update_status()
+        assert ready.alerts.missing_alerts == ["rain"]
+    elif failure == "error":
+        api.fail("GET /alerts/summary")
+        with pytest.raises(Exception, match="/alerts/summary"):
+            await ready.alerts.update_status()
+    else:
+        api.set("GET /alerts/summary", httpx.ReadTimeout(""))
+        with pytest.raises(TimeoutError, match="Timed out retrieving /alerts/summary"):
+            await ready.alerts.update_status()
+
+    alerts = ActiveAlert.RAIN if rain else ActiveAlert(0)
+    assert await ready.alerts.is_safe() == (not rain, alerts)
+
+    await clock.advance(181)
+    unavailable = ActiveAlert.ALERTS_DATA_UNAVAILABLE
+    assert await ready.alerts.is_safe() == (False, unavailable)
+
+
+async def test_missing_alert_is_not_kept(
+    ready: Overwatcher, api: SimulatedAPI, clock: Clock
+) -> None:
+    """Alerts that are not critical may be missing, and then they are not active."""
+
+    api.alerts["door_alert"] = True
     assert not (await update(ready, clock))[0]
+    api.alerts["door_alert"] = None
+    assert (await update(ready, clock))[0]
 
-    api.set("GET /alerts/summary", httpx.ReadTimeout("Timed out."))
-    summary = await ready.alerts.update_status()
 
-    assert summary is not None
-    assert summary.rain is None
-    assert (await ready.alerts.is_safe())[0]
-    assert "WARNING (AlertsOverwatcher) Timeout retrieving /alerts/summary" in logs
+async def test_connectivity_is_updated_on_failure(
+    ready: Overwatcher, api: SimulatedAPI
+) -> None:
+    api.fail("GET /alerts/summary")
+    api.set("GET /alerts/connectivity", {"lco": True, "internet": False})
+    for _ in range(3):
+        with pytest.raises(Exception, match="/alerts/summary"):
+            await ready.alerts.update_status()
+    assert not ready.alerts.connectivity.is_connected
 
 
 async def test_old_data_is_unsafe(
     ready: Overwatcher, clock: Clock, notifications: Notifications
 ) -> None:
-    await clock.advance(599)
+    """Also if the task that updates the alerts is not running."""
+
+    await clock.advance(179)
     assert (await ready.alerts.is_safe())[0]
 
     await clock.advance(2)
@@ -213,6 +255,7 @@ class TestMonitor:
         assert ready.alerts.last_updated == clock.start
         assert "Failed retriving alerts data: incomplete weather data" in logs
 
+    @pytest.mark.parametrize("failure", ["time_out", "error"])
     async def test_unavailable(
         self,
         monitor: None,
@@ -220,11 +263,15 @@ class TestMonitor:
         api: SimulatedAPI,
         clock: Clock,
         notifications: Notifications,
+        failure: str,
     ) -> None:
         await clock.advance(1)
 
-        api.fail("GET /alerts/summary")
-        await clock.advance(300)
+        if failure == "error":
+            api.fail("GET /alerts/summary")
+        else:
+            api.set("GET /alerts/summary", httpx.ReadTimeout(""))
+        await clock.advance(175)
         assert (await ready.alerts.is_safe())[0]
         assert notifications == []
 
@@ -232,7 +279,7 @@ class TestMonitor:
         assert not (await ready.alerts.is_safe())[0]
         assert len(notifications) == 1
         assert notifications[0].startswith(
-            "CRITICAL Failed to retrieve alerts data multiple times"
+            "CRITICAL Failed to retrieve alerts data multiple times: "
         )
 
         # It is notified only once.
@@ -245,6 +292,7 @@ class TestMonitor:
         assert notifications[1:] == [
             "INFO @here [RESOLVED]: Alerts data is now available."
         ]
+        assert ready.alerts.last_error is None
         channels = notifications.payloads[-1]["slack_channels"]
         assert channels == ["lvm-overwatcher", "lvm-alerts"]
 

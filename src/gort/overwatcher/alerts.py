@@ -26,6 +26,10 @@ from gort.tools import decap, ensure_period, get_lvmapi_route
 __all__ = ["ActiveAlert", "AlertsOverwatcher"]
 
 
+#: Alerts that must not be null in the response from the API.
+CRITICAL_ALERTS = ["rain", "humidity_alert", "wind_alert"]
+
+
 class AlertsSummary(BaseModel):
     """Summary of alerts."""
 
@@ -120,6 +124,7 @@ class AlertsMonitorTask(OverwatcherModuleTask["AlertsOverwatcher"]):
 
             except Exception as err:
                 self.log.error(f"Failed retriving alerts data: {decap(err)}")
+                self.module.last_error = err
 
                 if (
                     self.module.alerts_data_unavailable is False
@@ -137,6 +142,7 @@ class AlertsMonitorTask(OverwatcherModuleTask["AlertsOverwatcher"]):
                     )
 
                 self.module.alerts_data_unavailable = False
+                self.module.last_error = None
                 self.module.last_updated = time()
 
             await asyncio.sleep(self.INTERVAL)
@@ -151,7 +157,7 @@ class AlertsMonitorTask(OverwatcherModuleTask["AlertsOverwatcher"]):
 
         # For some very critical alerts, we require them to be not null (null here
         # means no data was available or the API failed getting the alert data).
-        if data.rain is None or data.humidity_alert is None or data.wind_alert is None:
+        if self.module.missing_alerts:
             raise ValueError("Incomplete weather data in API /alerts response.")
 
 
@@ -174,6 +180,12 @@ class AlertsOverwatcher(OverwatcherModule):
         # Last valid updated. Must include a valid response
         # from the API and weather alerts data.
         self.last_updated: float = 0.0
+
+        # Critical alerts that were null in the last response from the API.
+        self.missing_alerts: list[str] = []
+
+        # Last error retrieving the alerts data.
+        self.last_error: Exception | None = None
 
         # Alerts data has been unavailable for a while.
         self.alerts_data_unavailable: bool = False
@@ -199,13 +211,14 @@ class AlertsOverwatcher(OverwatcherModule):
             active_alerts |= ActiveAlert.ALERTS_DATA_UNAVAILABLE
             return False, active_alerts
 
-        if self.alerts_data_unavailable is False and time() - self.last_updated > 600:
-            # If the data is not unavailable but it has not been updated
-            # in the last 10 minutes, something is wrong. We mark it as unavailable.
-            # This is a redundancy since the AlertsMonitorTask should have already
-            # marked it as unavailable before that.
-            self.log.warning("Alerts data has not been updated in the last 10 minutes.")
-            await self.notify_unavailable()
+        max_time = self.overwatcher.config["overwatcher.alerts"][
+            "max_time_without_alerts_data"
+        ]
+        if time() - self.last_updated > max_time:
+            # The last known alerts are too old. Usually the AlertsMonitorTask marks the
+            # data as unavailable, but do not wait for it, since it may be blocked.
+            self.log.warning(f"Alerts data has not been updated in {max_time:.0f} s.")
+            await self.notify_unavailable(self.last_error)
             active_alerts |= ActiveAlert.ALERTS_DATA_UNAVAILABLE
             return False, active_alerts
 
@@ -288,25 +301,34 @@ class AlertsOverwatcher(OverwatcherModule):
     async def notify_unavailable(self, err: Exception | str | None = None):
         """Sends a notification that alerts data is unavailable."""
 
+        # Set this first so that it is not notified twice.
+        self.alerts_data_unavailable = True
+
         msg = "Failed to retrieve alerts data multiple times"
         if err is not None and str(err) != "":
             msg += f": {decap(str(err))}"
 
         await self.notify(ensure_period(msg), level="critical")
 
-        self.alerts_data_unavailable = True
-
     async def update_status(self) -> AlertsSummary | None:
-        """Returns the alerts report."""
+        """Updates and returns the alerts report.
+
+        If the alerts cannot be retrieved keeps the last known ones, and raises an
+        error after updating the connectivity status.
+
+        """
+
+        summary_error: Exception | None = None
 
         try:
             alerts_data = await get_lvmapi_route("/alerts/summary", timeout=10)
-        except TimeoutException:
+            self.state = self._merge_critical(AlertsSummary(**alerts_data))
+        except TimeoutException as err:
             self.log.warning("Timeout retrieving /alerts/summary from LVM API")
-            alerts_data = {}
-
-        summary = AlertsSummary(**alerts_data)
-        self.state = summary
+            summary_error = TimeoutError("Timed out retrieving /alerts/summary.")
+            summary_error.__cause__ = err
+        except Exception as err:
+            summary_error = err
 
         # For connectivity we want to avoid one single failure to trigger an alert
         # which closes the dome. The connectivity status is a set of triggers that
@@ -330,4 +352,27 @@ class AlertsOverwatcher(OverwatcherModule):
         else:
             self.connectivity.internet.reset()
 
+        if summary_error:
+            raise summary_error
+
         return self.state
+
+    def _merge_critical(self, summary: AlertsSummary) -> AlertsSummary:
+        """Replaces the critical alerts that are missing with their last known value.
+
+        Only for the alerts that must not be null. The others can be missing for a long
+        time without the data being marked as unavailable.
+
+        """
+
+        self.missing_alerts = [
+            alert for alert in CRITICAL_ALERTS if getattr(summary, alert) is None
+        ]
+
+        if self.state is None:
+            return summary
+
+        last_known = {
+            alert: getattr(self.state, alert) for alert in self.missing_alerts
+        }
+        return summary.model_copy(update=last_known)

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 """Simulations of complete nights, with the Overwatcher running."""
 
+import httpx
 import pytest
 
 
@@ -135,3 +136,31 @@ async def test_rain(
     await clock.advance(1800)
     assert "CLOSED" in lvm.dome
     assert not overwatcher.state.enabled
+
+
+async def test_alerts_time_out(
+    night: Callable[..., Any],
+    overwatcher: Overwatcher,
+    api: SimulatedAPI,
+    clock: Clock,
+    lvm: SimulatedLVM,
+) -> None:
+    """The dome closes if there are no alerts for three minutes, and opens later."""
+
+    await night(1)
+    await clock.advance(1800)
+    assert overwatcher.state.observing
+
+    api.set("GET /alerts/summary", httpx.ReadTimeout(""))
+    await clock.advance(140)
+    assert "OPEN" in lvm.dome
+    assert overwatcher.state.observing
+
+    await clock.advance(160)
+    assert "CLOSED" in lvm.dome
+    assert not overwatcher.state.observing
+
+    api.set("GET /alerts/summary", api.alerts)
+    await clock.advance(600)
+    assert "OPEN" in lvm.dome
+    assert overwatcher.state.observing
