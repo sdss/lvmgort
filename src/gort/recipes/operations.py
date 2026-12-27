@@ -489,7 +489,9 @@ class PostObservingRecipe(BaseRecipe):
             except Exception as ee:
                 self.gort.log.error(f"Error sending night log email: {ee}")
             else:
-                self.gort.log.info("Night log had already been sent.")
+                self.gort.log.info(
+                    "Night log email has been sent, unless it had been sent before."
+                )
 
         # Disable the overwatcher.
         if await overwatcher_is_running():

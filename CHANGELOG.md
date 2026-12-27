@@ -55,6 +55,11 @@
   * Fix creating a tile from coordinates if there are fewer than 12 standards available.
   * Sky positions selected from the database, including those that replace one that is not visible, now have the correct name and primary key. The query is only run once.
   * Fix reading the fibre map if PyYAML is built without `libyaml`.
+* [#70](https://github.com/sdss/lvmgort/pull/70):
+  * At sunrise, the `twilight_flats` recipe now ends when it is too bright to continue. Before, it never ended if the 12 fibres had not been observed in time.
+  * If a twilight flat fails, repeat the same fibre once before moving to the next one. The fibres that fail are not counted as observed.
+  * Use PA=0 for the calibrations with automatic position angle if the connection to Redis cannot be created.
+  * Fix the log message after sending the night log email, which always said that it had already been sent.
 * Fix the safety task of the Overwatcher, which stopped protecting the dome after several failures. It now never ends, closes the dome if there is no safety data for three minutes, and keeps trying to close the dome until it succeeds or the conditions are safe.
 * Keep the last known alerts if the request for the alerts times out or does not include the weather, instead of considering that it is safe. If there is no new data for three minutes (before, five) it is considered unsafe.
 * Engineering mode no longer overrides the alerts. In unsafe conditions the Overwatcher does not open the dome or observe, and closes the dome if it is open, regardless of engineering mode.
