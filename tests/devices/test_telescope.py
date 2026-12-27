@@ -18,7 +18,6 @@ from gort import Gort
 from gort.devices.telescope import MoTanDevice
 from gort.exceptions import ErrorCode, GortTelescopeError, RemoteCommandError
 
-from ..markers import bug
 from ..services import SimulatedEvents
 from ..simulation import Clock, SentCommands, SimulatedAPI, SimulatedLVM
 
@@ -282,10 +281,21 @@ class TestPark:
         with pytest.raises(GortTelescopeError, match="local mode"):
             await sci.park()
 
-    @bug("park(force=True) does not work in local mode")
     async def test_local_force(self, sci: Telescope, lvm: SimulatedLVM) -> None:
         lvm.safety.add("LOCAL")
         await sci.park(force=True)
+        assert await sci.is_parked()
+
+    async def test_local_force_not_homed(
+        self, sci: Telescope, lvm: SimulatedLVM, sent: SentCommands
+    ) -> None:
+        """The telescopes are never homed in local mode."""
+
+        sci.is_homed = False
+        lvm.safety.add("LOCAL")
+        with pytest.raises(GortTelescopeError, match="Cannot home in local mode"):
+            await sci.park(force=True)
+        assert sent.matching("goto", "findHome", KM) == []
 
 
 class TestHome:
@@ -344,10 +354,22 @@ class TestOffset:
         with pytest.raises(GortTelescopeError, match="No offsets"):
             await sci.offset()
 
-    @bug("offset() fails with only one of the axes, although both are optional")
-    @pytest.mark.parametrize("kwargs", [{"ra": 1}, {"dec": 1}, {"axis1": 1}])
-    async def test_one(self, sci: Telescope, kwargs: dict[str, float]) -> None:
+    @pytest.mark.parametrize(
+        "axis,message",
+        [("ra", "RA"), ("dec", "Dec"), ("axis0", "axis0"), ("axis1", "axis1")],
+    )
+    async def test_one(
+        self,
+        sci: Telescope,
+        sent: SentCommands,
+        logs: LogRecorder,
+        axis: str,
+        message: str,
+    ) -> None:
+        kwargs: dict[str, float] = {axis: 1}
         await sci.offset(**kwargs)
+        assert sent.matching("offset") == [f"{PWI} offset --{axis}_add_arcsec 1"]
+        assert any(f"Offsetting {message}=1.000." in log for log in logs.messages)
 
 
 class TestSet:
@@ -383,12 +405,19 @@ class TestSet:
         with pytest.raises(GortTelescopeError, match="cannot move telescopes in local"):
             await telescopes.goto(sci=(15, 10))
 
-    @bug("TelescopeSet.goto(force=True) does not work in local mode")
+    @pytest.mark.parametrize("sci", [(15, 10), (15, 10, 20)])
     async def test_goto_force(
-        self, telescopes: TelescopeSet, lvm: SimulatedLVM
+        self,
+        telescopes: TelescopeSet,
+        lvm: SimulatedLVM,
+        sent: SentCommands,
+        sci: tuple[float, float] | tuple[float, float, float],
     ) -> None:
         lvm.safety.add("LOCAL")
-        await telescopes.goto(sci=(15, 10), force=True)
+        await telescopes.goto(
+            sci=sci, spec=(30, 10), skye=(45, 10), skyw=(60, 10), force=True
+        )
+        assert len(sent.matching("gotoRa")) == 4
 
     async def test_all(self, telescopes: TelescopeSet, sent: SentCommands) -> None:
         await telescopes.goto_coordinates_all(alt=60, az=90)

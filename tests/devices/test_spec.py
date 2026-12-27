@@ -16,7 +16,6 @@ from gort import Gort
 from gort.exceptions import ErrorCode, GortSpecError, RemoteCommandError
 from gort.exposure import Exposure
 
-from ..markers import bug
 from ..simulation import SentCommands, SimulatedLVM
 
 
@@ -116,15 +115,44 @@ class TestReset:
         assert not lvm.mechanics["sp1"]["shutter"]
         assert "WARNING (sp1) Trying a full reset." in logs
 
-    @bug("reset() raises a KeyError if the IEB does not report the shutter")
     async def test_ieb_fails(self, sp1: Spectrograph, sent: SentCommands) -> None:
+        """If the state of the shutter is unknown it tries to close it, but fails."""
+
         sent.fail("lvmieb.sp1 shutter status")
-        try:
+        with pytest.raises(GortSpecError, match="Cannot confirm that the sp1 shutter"):
             await sp1.reset()
-        except KeyError as err:
-            pytest.fail(f"KeyError: {err}")
-        except Exception:  # noqa: S110
-            pass
+        assert len(sent.matching("shutter close")) == 2
+
+    async def test_ieb_all_fails(self, sp1: Spectrograph, sent: SentCommands) -> None:
+        for command in ["shutter status", "hartmann status", "wago"]:
+            sent.fail(f"lvmieb.sp1 {command}")
+        with pytest.raises(GortSpecError, match="Cannot confirm that the sp1 shutter"):
+            await sp1.reset()
+        assert len(sent.matching("shutter close")) == 2
+
+    async def test_ieb_recovers(
+        self,
+        sp1: Spectrograph,
+        lvm: SimulatedLVM,
+        sent: SentCommands,
+        logs: LogRecorder,
+    ) -> None:
+        """If the shutter is reported after closing it a full reset is not needed."""
+
+        lvm.mechanics["sp1"]["shutter"] = True
+        sent.fail("lvmieb.sp1 shutter status", times=1)
+        await sp1.reset()
+        assert not lvm.mechanics["sp1"]["shutter"]
+        assert len(sent.matching("shutter close")) == 1
+        assert "WARNING (sp1) Trying a full reset." not in logs
+
+    async def test_hartmann_unknown(
+        self, sp1: Spectrograph, sent: SentCommands
+    ) -> None:
+        sent.fail("lvmieb.sp1 hartmann status")
+        await sp1.reset()
+        with pytest.raises(GortSpecError, match="left Hartmann door"):
+            await sp1.reset(full=True)
 
     async def test_all(self, gort_client: Gort, sent: SentCommands) -> None:
         gort_client.specs.last_exposure = Exposure(gort_client)

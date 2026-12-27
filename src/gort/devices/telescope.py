@@ -635,13 +635,14 @@ class Telescope(GortDevice):
         kmirror
             Whether to park the mirror at 90 degrees.
         force
-            Moves the telescope even if the mode is local.
+            Moves the telescope even if the mode is local. If the telescope is not
+            homed it still fails, since it cannot be homed in local mode.
 
         """
 
-        if await self.gort.enclosure.is_local():
+        if not force and (await self.gort.enclosure.is_local()):
             raise GortTelescopeError(
-                "Cannot home in local mode.",
+                "Cannot park in local mode.",
                 error_code=ErrorCode.CANNOT_MOVE_LOCAL_MODE,
             )
 
@@ -938,24 +939,28 @@ class Telescope(GortDevice):
             )
 
         kwargs: dict[str, Any] = {}
+        offsets: list[str] = []
         if any([ra, dec]):
             if ra is not None:
                 kwargs["ra_add_arcsec"] = ra
+                offsets.append(f"RA={ra:.3f}")
             if dec is not None:
                 kwargs["dec_add_arcsec"] = dec
-            self.write_to_log(f"Offsetting RA={ra:.3f}, Dec={dec:.3f}.")
+                offsets.append(f"Dec={dec:.3f}")
 
         elif any([axis0, axis1]):
             if axis0 is not None:
                 kwargs["axis0_add_arcsec"] = axis0
+                offsets.append(f"axis0={axis0:.3f}")
             if axis1 is not None:
                 kwargs["axis1_add_arcsec"] = axis1
-            self.write_to_log(f"Offsetting axis0={axis0:.3f}, axis1={axis1:.3f}.")
+                offsets.append(f"axis1={axis1:.3f}")
 
         else:
             # This should not happen.
             raise GortTelescopeError("No offsets provided.")
 
+        self.write_to_log(f"Offsetting {', '.join(offsets)}.")
         await self.actor.commands.offset(**kwargs)
 
         self.write_to_log("Offset complete.")
@@ -1200,6 +1205,9 @@ class TelescopeSet(GortDeviceSet[Telescope]):
             The number of degrees before the desired position where to send
             the science k-mirror. Useful if we want to be sure that positive
             offsets will be applied without backlash.
+        force
+            Move the telescopes even if mode is local. Telescopes that are not
+            homed still fail, since they cannot be homed in local mode.
 
         """
 
@@ -1215,6 +1223,7 @@ class TelescopeSet(GortDeviceSet[Telescope]):
                         ra=sci[0],
                         dec=sci[1],
                         kmirror_kwargs=kmirror_kwargs,
+                        force=force,
                     )
                 )
             else:
@@ -1224,17 +1233,24 @@ class TelescopeSet(GortDeviceSet[Telescope]):
                         dec=sci[1],
                         pa=-sci[2],  # Note the -1 here
                         kmirror_kwargs=kmirror_kwargs,
+                        force=force,
                     )
                 )
 
         if spec is not None:
-            jobs.append(self["spec"].goto_coordinates(ra=spec[0], dec=spec[1]))
+            jobs.append(
+                self["spec"].goto_coordinates(ra=spec[0], dec=spec[1], force=force)
+            )
 
         if skye is not None:
-            jobs.append(self["skye"].goto_coordinates(ra=skye[0], dec=skye[1]))
+            jobs.append(
+                self["skye"].goto_coordinates(ra=skye[0], dec=skye[1], force=force)
+            )
 
         if skyw is not None:
-            jobs.append(self["skyw"].goto_coordinates(ra=skyw[0], dec=skyw[1]))
+            jobs.append(
+                self["skyw"].goto_coordinates(ra=skyw[0], dec=skyw[1], force=force)
+            )
 
         if len(jobs) == 0:
             return
