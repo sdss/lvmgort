@@ -118,12 +118,12 @@ class E_Stops:
         """Returns :obj:`True` if the emergency stops are pressed."""
 
         status = await self.enclosure.status()
-        labels = status.get("safety_status_labels", "").split(",")
+        labels = status.get("safety_status_labels", None)
 
         if labels is None:
             raise GortEnclosureError("Cannot determine the status of the e-stops.")
 
-        return "E_STOP" in labels
+        return "E_STOP" in labels.split(",")
 
     @Retrier(max_attempts=3, delay=0.5)
     async def trigger(self):

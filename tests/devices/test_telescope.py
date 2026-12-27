@@ -313,7 +313,6 @@ class TestHome:
             *["lvm.skyw.foc", "lvm.skyw.km", "lvm.spec.fibsel", "lvm.spec.foc"],
         ]
 
-    @bug("in local mode home() fails, but the K-mirror moves anyway")
     async def test_local(
         self, gort_client: Gort, lvm: SimulatedLVM, sent: SentCommands
     ) -> None:

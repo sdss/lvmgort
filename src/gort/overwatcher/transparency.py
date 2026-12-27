@@ -161,7 +161,7 @@ class TransparencyMonitorTask(OverwatcherModuleTask["TransparencyOverwatcher"]):
 
                 if avg_10 < t_config["poor"]:
                     self.module.quality[tel] = TransparencyQuality.GOOD
-                elif avg_10 > t_config["poor"] and avg_10 < t_config["bad"]:
+                elif avg_10 < t_config["bad"]:
                     self.module.quality[tel] = TransparencyQuality.POOR
                 else:
                     self.module.quality[tel] = TransparencyQuality.BAD

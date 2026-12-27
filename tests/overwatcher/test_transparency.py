@@ -55,9 +55,6 @@ async def test_quality(
     assert ready.transparency.zero_point["sci"] == zero_point
 
 
-@bug(
-    "a zero point exactly at the 'poor' limit is evaluated as bad, and closes the dome"
-)
 async def test_quality_poor_limit(update: Callable[..., Any]) -> None:
     assert await update(-22.75) == ("POOR", "FLAT")
 

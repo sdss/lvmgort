@@ -577,6 +577,13 @@ class Telescope(GortDevice):
 
         """
 
+        # Check this before moving any of the subdevices.
+        if home_telescope and await self.gort.enclosure.is_local():
+            raise GortTelescopeError(
+                "Cannot home in local mode.",
+                error_code=ErrorCode.CANNOT_MOVE_LOCAL_MODE,
+            )
+
         home_subdevices_task: asyncio.Future | None = None
 
         subdev_tasks = []
@@ -590,12 +597,6 @@ class Telescope(GortDevice):
         home_subdevices_task = asyncio.gather(*subdev_tasks)
 
         if home_telescope:
-            if await self.gort.enclosure.is_local():
-                raise GortTelescopeError(
-                    "Cannot home in local mode.",
-                    error_code=ErrorCode.CANNOT_MOVE_LOCAL_MODE,
-                )
-
             self.write_to_log("Homing telescope.", level="info")
 
             if not (await self.is_ready()):
