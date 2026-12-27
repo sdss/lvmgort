@@ -19,6 +19,10 @@
 * [#60](https://github.com/sdss/lvmgort/pull/60):
   * Wait until the AG cameras are idle before reconnecting them, for up to `ags.idle_timeout` seconds. Reconnecting a camera while it is exposing can lock it, after which it rejects new connections.
   * Do not reconnect the AG cameras when the observing loop ends or is stopped immediately, which happens before closing the dome. They are reconnected when the loop starts. Add the option `reconnect_ags` to the `cleanup` recipe.
+* [#61](https://github.com/sdss/lvmgort/pull/61):
+  * Fix the event loop of the Overwatcher stopping, before closing the dome, if the observations were stopped twice during a slew, acquisition, or exposure.
+  * If opening or closing the dome fails, report the original error instead of `Lock is not acquired`, and do not release the lock of other commands that are moving the dome.
+  * Fix the second attempt to close the dome, or to park the telescopes, during the shutdown of the Overwatcher, which always failed.
 * Fix the safety task of the Overwatcher, which stopped protecting the dome after several failures. It now never ends, closes the dome if there is no safety data for three minutes, and keeps trying to close the dome until it succeeds or the conditions are safe.
 * Keep the last known alerts if the request for the alerts times out or does not include the weather, instead of considering that it is safe. If there is no new data for three minutes (before, five) it is considered unsafe.
 * Engineering mode no longer overrides the alerts. In unsafe conditions the Overwatcher does not open the dome or observe, and closes the dome if it is open, regardless of engineering mode.

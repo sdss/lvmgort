@@ -613,16 +613,64 @@ class TestShutdown:
         )
         assert notifications.matching("CRITICAL The dome has failed to open/close.")
 
-    @bug("the retry awaits the same coroutine, which has already finished")
-    async def test_dome_retry_error(
+    async def test_dome_locked_after_failing(
         self, ready: Overwatcher, sent: SentCommands, notifications: Notifications
     ) -> None:
-        """The notification should include the actual error."""
+        """If the dome is locked it does not retry, and notifies the actual error."""
 
         sent.fail("lvmecp dome close")
         await ready.shutdown()
 
-        assert "cannot reuse already awaited" not in notifications[-1]
+        # The second one is in overcurrent mode.
+        assert len(sent.matching("dome close")) == 2
+        assert "dome is not closed after a move command" in notifications[-1]
+        assert len(notifications.matching("CRITICAL The dome has failed")) == 1
+
+    async def test_dome_retry(
+        self,
+        ready: Overwatcher,
+        lvm: SimulatedLVM,
+        monkeypatch: pytest.MonkeyPatch,
+        notifications: Notifications,
+    ) -> None:
+        """If it fails before moving the dome, for example getting the status."""
+
+        close = ready.dome.close
+        calls: list[dict[str, Any]] = []
+
+        async def close_dome(**kwargs: Any) -> None:
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise ValueError("Cannot get the status.")
+            await close(**kwargs)
+
+        monkeypatch.setattr(ready.dome, "close", close_dome)
+        await ready.shutdown()
+
+        assert calls == [{"retry": True, "park": True}] * 2
+        assert "CLOSED" in lvm.dome
+        assert "INFO The dome has been closed." in notifications
+
+    async def test_park_retry(
+        self,
+        ready: Overwatcher,
+        monkeypatch: pytest.MonkeyPatch,
+        notifications: Notifications,
+    ) -> None:
+        park = ready.gort.telescopes.park
+        calls: list[dict[str, Any]] = []
+
+        async def park_telescopes(**kwargs: Any) -> None:
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise ValueError("It failed.")
+            await park(**kwargs)
+
+        monkeypatch.setattr(ready.gort.telescopes, "park", park_telescopes)
+        await ready.shutdown(close_dome=False)
+
+        assert calls == [{"disable": True}] * 2
+        assert notifications.matching("Error parking") == []
 
     async def test_other_steps_fail(
         self,
@@ -685,12 +733,7 @@ class TestShutdown:
 def test_shutdown_camera_exposing(
     dome_open: None, lvm: SimulatedLVM, sent: SentCommands, clock: Clock
 ) -> None:
-    """A camera that is exposing does not delay closing the dome.
-
-    Cancelling the observations while acquiring is converted to ``KeyboardInterrupt``,
-    so this test uses its own event loop.
-
-    """
+    """A camera that is exposing does not delay closing the dome."""
 
     closed: list[float] = []
 
@@ -718,6 +761,48 @@ def test_shutdown_camera_exposing(
         # Parking the telescopes takes 10 seconds.
         assert closed[0] - t0 < 12
         assert sent.matching("agcam reconnect") == []
+
+    loop = SimulatedLoop()
+    try:
+        loop.run_until_complete(shutdown())
+    finally:
+        loop.close()
+
+
+@pytest.mark.parametrize("stop_first", [True, False])
+def test_shutdown_and_stop(
+    dome_open: None, lvm: SimulatedLVM, sent: SentCommands, stop_first: bool
+) -> None:
+    """The dome closes if somebody else stops the observations at the same time.
+
+    Uses its own event loop because this used to stop it. See `.test_immediate_stops`.
+
+    """
+
+    sent.take("lvm.sci.guider stop", 1)
+
+    async def shutdown() -> None:
+        client = Gort(log_file_path=False, use_rich_output=False)
+        overwatcher = Overwatcher(await client.init())
+        await overwatcher.ephemeris.update_ephemeris()
+
+        observer = overwatcher.observer
+        observer.mjd_focus = True
+        observer.observe_loop = asyncio.create_task(observer.observe_loop_task())
+
+        while client.observer.get_running_stage() != "acquire":
+            await asyncio.sleep(1)
+        await asyncio.sleep(5)
+
+        coros = [observer.stop_observing(immediate=True), overwatcher.shutdown("Rain")]
+        tasks: list[asyncio.Task] = []
+        for coro in coros if stop_first else reversed(coros):
+            tasks.append(asyncio.create_task(coro))
+            await asyncio.sleep(0.5)
+        await asyncio.gather(*tasks)
+
+        assert not observer.is_observing
+        assert "CLOSED" in lvm.dome
 
     loop = SimulatedLoop()
     try:

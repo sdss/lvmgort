@@ -783,16 +783,7 @@ async def test_next_exposure_completes(
     assert ready.observer.next_exposure_completes == 0
 
 
-@pytest.mark.parametrize(
-    "n_stops",
-    [
-        1,
-        pytest.param(
-            2,
-            marks=bug("the second cancellation stops the event loop of the actor"),
-        ),
-    ],
-)
+@pytest.mark.parametrize("n_stops", [1, 2])
 def test_immediate_stops(
     dome_open: None,
     sent: SentCommands,
@@ -800,10 +791,9 @@ def test_immediate_stops(
 ) -> None:
     """Stops the observations, immediately, while acquiring.
 
-    ``handle_signals()`` converts the cancellations to ``KeyboardInterrupt``. The second
-    one happens in ``finish_observation()``, where it is not handled. Then ``asyncio``
-    propagates it and the Overwatcher ends. Since that would also end the tests, this
-    one uses its own event loop.
+    The second one happens in ``finish_observation()``. If that raises a
+    ``KeyboardInterrupt``, ``asyncio`` propagates it and the Overwatcher ends. Since that
+    would also end the tests, this one uses its own event loop.
 
     """
 

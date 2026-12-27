@@ -494,7 +494,7 @@ class GortObserver:
             write_log("Observation cancelled.", "warning")
             failed = len(exposures) == 0
 
-        except KeyboardInterrupt:
+        except (KeyboardInterrupt, asyncio.CancelledError):
             write_log("Observation interrupted by user.", "warning")
             failed = True
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -128,7 +128,7 @@ async def test_open_unsafe(
 
     ready.state.safe = False
 
-    with pytest.raises((GortError, RuntimeError)):
+    with pytest.raises(GortError):
         await ready.dome.open()
 
     assert sent.matching("dome open") == []
@@ -141,7 +141,7 @@ async def test_locked(
     ready: Overwatcher, lvm: SimulatedLVM, sent: SentCommands
 ) -> None:
     ready.dome.locked = True
-    with pytest.raises((GortError, RuntimeError)):
+    with pytest.raises(GortError):
         await ready.dome.open()
     assert sent.matching("dome open") == []
 
@@ -171,18 +171,56 @@ async def test_not_allowed_to_move(
     else:
         lvm.dome.discard("DRIVE_AVAILABLE")
 
-    with pytest.raises((GortError, RuntimeError)):
+    with pytest.raises(GortError):
         await ready.dome.open()
 
     assert sent.matching("dome open") == []
 
 
-@bug("the lock is released twice and the RuntimeError hides the original error")
 async def test_failed_open(ready: Overwatcher, sent: SentCommands) -> None:
     sent.fail("lvmecp dome open")
 
-    with pytest.raises(GortError, match="Dome is not open after a move command"):
+    with pytest.raises(GortError, match="dome is not open after a move command"):
         await ready.dome.open()
+
+    assert not ready.dome._move_lock.locked()
+
+
+async def test_failed_open_does_not_release_other_locks(
+    ready: Overwatcher, sent: SentCommands, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another command can move the dome during the shutdown, and keeps its lock."""
+
+    lock = ready.dome._move_lock
+
+    async def shutdown(*_: Any, **__: Any) -> None:
+        assert not lock.locked()
+        await lock.acquire()
+
+    monkeypatch.setattr(ready, "shutdown", shutdown)
+    sent.fail("lvmecp dome open")
+
+    with pytest.raises(GortError, match="dome is not open"):
+        await ready.dome.open()
+
+    assert lock.locked()
+
+
+async def test_failed_open_and_shutdown(
+    ready: Overwatcher, sent: SentCommands, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the shutdown fails the dome is locked and the original error is raised."""
+
+    async def shutdown(*_: Any, **__: Any) -> None:
+        raise ValueError("The shutdown failed.")
+
+    monkeypatch.setattr(ready, "shutdown", shutdown)
+    sent.fail("lvmecp dome open")
+
+    with pytest.raises(GortError, match="dome is not open"):
+        await ready.dome.open()
+
+    assert ready.dome.locked
 
 
 async def test_failed_open_disables(
@@ -195,7 +233,7 @@ async def test_failed_open_disables(
 
     sent.fail("lvmecp dome open")
 
-    with pytest.raises(RuntimeError):
+    with pytest.raises(GortError):
         await ready.dome.open()
 
     assert len(sent.matching("dome open")) == 1
@@ -232,7 +270,7 @@ async def test_failed_close(
 
     sent.fail("lvmecp dome close")
 
-    with pytest.raises((GortError, RuntimeError)):
+    with pytest.raises(GortError):
         await ready.dome.close(retry=retry)
 
     assert len(sent.matching("dome close")) == attempts

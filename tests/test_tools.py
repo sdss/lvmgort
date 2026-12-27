@@ -364,6 +364,21 @@ class TestTasks:
         assert called == [1]
         assert not asyncio.get_running_loop().remove_signal_handler(signal.SIGUSR1)
 
+    async def test_handle_signals_cancelled(self) -> None:
+        """If it is cancelled without a signal it is not a ``KeyboardInterrupt``."""
+
+        @tools.handle_signals([signal.SIGUSR1])
+        async def coro() -> None:
+            await asyncio.sleep(1)
+
+        task = asyncio.create_task(coro())
+        await asyncio.sleep(0.1)
+        task.cancel()
+
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not asyncio.get_running_loop().remove_signal_handler(signal.SIGUSR1)
+
     async def test_ping_host(self, monkeypatch: pytest.MonkeyPatch) -> None:
         commands = []
 
