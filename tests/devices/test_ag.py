@@ -1,0 +1,201 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+#
+# @Author: José Sánchez-Gallego (gallegoj@uw.edu)
+# @Date: 2026-12-26
+# @Filename: test_ag.py
+# @License: BSD 3-clause (http://www.opensource.org/licenses/BSD-3-Clause)
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from gort import Gort
+from gort.exceptions import GortDeviceError
+
+from ..markers import bug
+from ..simulation import Clock, SentCommands, SimulatedAPI, SimulatedLVM
+
+
+if TYPE_CHECKING:
+    from ..conftest import LogRecorder
+
+
+SCI_EAST = "10.8.38.111"
+SCI_WEST = "10.8.38.112"
+
+ALL_CAMERAS = [
+    *["sci-east", "sci-west", "spec-east"],
+    *["skye-east", "skye-west", "skyw-east", "skyw-west"],
+]
+
+
+@pytest.fixture()
+def power_cycles(api: SimulatedAPI) -> SimulatedAPI:
+    """Allows to power cycle the cameras."""
+
+    api.tasks("GET /macros/power_cycle_ag_cameras")
+    return api
+
+
+class TestCameras:
+    def test_n_cameras(self, gort_client: Gort) -> None:
+        assert gort_client.ags.n_cameras == 7
+        assert gort_client.ags.spec.n_cameras == 1
+
+    async def test_idle(self, gort_client: Gort, lvm: SimulatedLVM) -> None:
+        assert await gort_client.ags.are_idle()
+        lvm.ag_cameras["sci"]["west"] = "exposing"
+        assert not await gort_client.ags.are_idle()
+        assert not await gort_client.ags.sci.is_idle()
+
+    async def test_alive(
+        self, gort_client: Gort, lvm: SimulatedLVM, sent: SentCommands
+    ) -> None:
+        assert await gort_client.ags.list_alive_cameras() == ALL_CAMERAS
+
+        lvm.ag_cameras["skye"].pop("west")
+        sent.fail("lvm.sci.agcam status")
+        alive = await gort_client.ags.list_alive_cameras()
+        assert set(ALL_CAMERAS) - set(alive) == {"sci-east", "sci-west", "skye-west"}
+
+    async def test_bad_status(
+        self, gort_client: Gort, sent: SentCommands, logs: LogRecorder
+    ) -> None:
+        sent.reply("lvm.spec.agcam status", {"text": "Hello"})
+        assert "spec-east" not in await gort_client.ags.list_alive_cameras()
+        assert "WARNING (AGSet) Error parsing status reply from lvm.spec.agcam" in logs
+
+    @pytest.mark.parametrize("flavour", ["object", "bias", "dark", "flat"])
+    async def test_expose(
+        self, gort_client: Gort, sent: SentCommands, flavour: str
+    ) -> None:
+        await gort_client.ags.expose(2, flavour=flavour)
+        assert len(sent) == 4
+        assert sent[0].startswith("lvm.sci.agcam expose")
+        assert f"--{flavour}" in sent[0]
+
+
+class TestReconnect:
+    async def test_reconnect(self, gort_client: Gort) -> None:
+        assert await gort_client.ags.reconnect() == ALL_CAMERAS
+
+    async def test_error(
+        self, gort_client: Gort, sent: SentCommands, logs: LogRecorder
+    ) -> None:
+        sent.reply("lvm.sci.agcam reconnect", {"error": "Something."}, {"text": "a"})
+        await gort_client.ags.reconnect()
+        assert "ERROR (sci) Error reconnecting sci cameras: Something." in logs
+
+    async def test_locked(self, gort_client: Gort, sent: SentCommands) -> None:
+        sent.reply("lvm.sci.agcam reconnect", {"error": "arv-device-error-quark"})
+        with pytest.raises(GortDeviceError, match="may be in locked mode"):
+            await gort_client.ags.reconnect()
+
+
+class TestCheck:
+    async def test_check(self, gort_client: Gort) -> None:
+        assert await gort_client.ags.check_cameras()
+        assert await gort_client.ags.sci.check_camera(status=False)
+        with pytest.raises(ValueError, match="At least one of"):
+            await gort_client.ags.sci.check_camera(ping=False, status=False)
+
+    async def test_no_ping(self, gort_client: Gort, pings: set[str]) -> None:
+        pings.add(SCI_EAST)
+        with pytest.raises(GortDeviceError, match=r"not responding: sci-east\."):
+            await gort_client.ags.sci.check_camera()
+        with pytest.raises(GortDeviceError, match="one or more AG cameras are not"):
+            await gort_client.ags.check_cameras(allow_power_cycle=False)
+
+    async def test_no_status(self, gort_client: Gort, sent: SentCommands) -> None:
+        sent.fail("lvm.spec.agcam status")
+        with pytest.raises(GortDeviceError, match="not responding"):
+            await gort_client.ags.spec.check_camera()
+
+    @bug("if the status fails the names of the cameras do not include the telescope")
+    async def test_names(self, gort_client: Gort, sent: SentCommands) -> None:
+        sent.fail("lvm.sci.agcam status")
+        with pytest.raises(GortDeviceError, match=r"(sci-(east|west)(, )?){2}\.$"):
+            await gort_client.ags.sci.check_camera()
+
+    async def test_power_cycle(
+        self, gort_client: Gort, power_cycles: SimulatedAPI, pings: set[str]
+    ) -> None:
+        """If a camera does not ping they are all power cycled, only once."""
+
+        pings.add(SCI_EAST)
+        with pytest.raises(GortDeviceError):
+            await gort_client.ags.check_cameras()
+        assert power_cycles.requests.count("GET /macros/power_cycle_ag_cameras") == 1
+
+    async def test_recovers(
+        self, gort_client: Gort, power_cycles: SimulatedAPI, pings: set[str]
+    ) -> None:
+        pings.add(SCI_EAST)
+
+        def reboot(_: Any) -> str:
+            pings.clear()
+            return "power_cycle_ag_cameras"
+
+        power_cycles.set("GET /macros/power_cycle_ag_cameras", reboot)
+        assert await gort_client.ags.check_cameras()
+
+
+class TestOffline:
+    """Cameras that are disabled in the configuration."""
+
+    @pytest.fixture()
+    def config(self, config: Any) -> Any:
+        config["ags"]["offline_cameras"] = ["sci-east"]
+        return config
+
+    def test_n_cameras(self, config: Any, gort_client: Gort) -> None:
+        assert gort_client.ags.n_cameras == 6
+        assert gort_client.ags.sci.offline_cameras == ["sci-east"]
+
+    @bug("the offline cameras are pinged, and the check fails if they do not respond")
+    async def test_check(self, config: Any, gort_client: Gort, pings: set[str]) -> None:
+        pings.add(SCI_EAST)
+        assert await gort_client.ags.sci.check_camera()
+
+
+class TestPowerCycle:
+    async def test_power_cycle(
+        self, gort_client: Gort, power_cycles: SimulatedAPI, clock: Clock
+    ) -> None:
+        t0 = clock.elapsed
+        assert await gort_client.ags.power_cycle()
+        assert power_cycles.requests[0] == "GET /macros/power_cycle_ag_cameras"
+        assert "GET /kubernetes/deployments/lvmagcam/restart" in power_cycles.requests
+        # 3 s for the task, plus 15 s for the actors and another 15 s for the cameras.
+        assert clock.elapsed - t0 == pytest.approx(33, abs=1)
+
+    async def test_fails(
+        self,
+        gort_client: Gort,
+        power_cycles: SimulatedAPI,
+        lvm: SimulatedLVM,
+        sent: SentCommands,
+    ) -> None:
+        """If a camera is missing it reconnects before trying again."""
+
+        lvm.ag_cameras["sci"].pop("west")
+        with pytest.raises(RuntimeError, match="Not all cameras are responding"):
+            await gort_client.ags.power_cycle()
+        assert "lvm.sci.agcam reconnect" in sent
+
+    async def test_reconnects(
+        self,
+        gort_client: Gort,
+        power_cycles: SimulatedAPI,
+        lvm: SimulatedLVM,
+        sent: SentCommands,
+    ) -> None:
+        lvm.ag_cameras["sci"].pop("west")
+        sent.on(
+            "lvm.sci.agcam reconnect",
+            lambda: lvm.ag_cameras["sci"].update(west="idle"),
+        )
+        assert await gort_client.ags.power_cycle()
