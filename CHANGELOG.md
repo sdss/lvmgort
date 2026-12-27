@@ -26,7 +26,9 @@
   * Raise the minimum versions of the dependencies, and declare `aiormq`, `click`, `numpy`, `packaging`, `pyyaml`, and `strenum`, which are imported directly.
   * Remove unused development dependencies `coverage`, `doc8`, and `rstcheck`. `typer` is only used by the scripts and is now a development dependency.
   * Update the workflows: type check with `ty`, use the locked versions of `ruff` and the test dependencies, and create GitHub releases for pre-release versions.
-* [#57](https://github.com/sdss/lvmgort/pull/57): Add a test suite that runs the library, the recipes, the CLI, and the Overwatcher against a simulated observatory. Known bugs are marked as expected failures.
+* [#57](https://github.com/sdss/lvmgort/pull/57):
+  * Add a test suite that runs the library, the recipes, the CLI, and the Overwatcher against a simulated observatory. Known bugs are marked as expected failures.
+  * Fix the Docker workflow for pull requests from branches with a `/` in the name.
 * Update the Ruff and ty configurations and fix all the issues reported by them.
 
 
