@@ -25,7 +25,7 @@
 * Fix the shutdown after a critical error in the troubleshooter, which was interrupted before parking the telescopes. The dome is now closed if the conditions are unsafe, and otherwise remains open.
 * The troubleshooter now counts the errors that repeat without a successful observation in between. It homes the telescopes the second time that an unhandled error happens, and disables the Overwatcher after three acquisition failures or four errors of other types.
 * Disable the Overwatcher if the AG cameras cannot be recovered after an acquisition failure or before an exposure, instead of disabling the tile and continuing, or starting the observing loop again.
-* Continue observing if some AG cameras cannot be recovered, as long as the science and spectrophotometric telescopes, and at least one of the sky telescopes, have a working camera. The Overwatcher does not try to recover them again until the observing loop restarts.
+* Continue observing if some AG cameras cannot be recovered, as long as the science and spectrophotometric telescopes, and at least one of the sky telescopes, have a working camera. The Overwatcher does not try to recover them again until the observing loop restarts. The sky telescopes without working cameras are slewed but do not guide, which avoids waiting until the acquisition times out. Add the option `guide_telescopes` to `GortObserver.observe_tile()`.
 * The acquisition fails if none of the sky telescopes is guiding. Before, it continued without them.
 * Fixed a bug that prevented sending the field PA to the guiders during acquisition.
 * Fixed a bug that would rerun a finished coroutine during shutdown.

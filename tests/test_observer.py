@@ -388,6 +388,42 @@ class TestAcquisition:
         assert lvm.exposures == []
         assert set(lvm.guider_status.values()) == {GuiderStatus.IDLE}
 
+    @pytest.mark.parametrize("skyw_guides", [True, False])
+    async def test_guide_telescopes(
+        self,
+        observer: GortObserver,
+        tile: Tile,
+        lvm: SimulatedLVM,
+        clock: Clock,
+        sent: SentCommands,
+        skyw_guides: bool,
+    ) -> None:
+        """A telescope can be slewed without guiding, and it does not wait for it."""
+
+        telescopes = ["sci", "skyw", "spec"]
+        lvm.separations["skye"] = [50.0]
+
+        if skyw_guides:
+            success, _ = await observer.observe_tile(
+                tile,
+                run_cleanup=False,
+                exposure_time=10,
+                guide_telescopes=telescopes,
+            )
+            assert success
+            # The default acquisition timeout is 180 seconds.
+            assert clock.elapsed < 180
+            assert "POSKYERA" in lvm.exposures[0]["header"]
+        else:
+            lvm.separations["skyw"] = [50.0]
+            with pytest.raises(GortObserverError, match="none of the sky"):
+                await observer.observe_tile(
+                    tile, run_cleanup=False, guide_telescopes=telescopes
+                )
+
+        assert len(sent.matching("lvm.skye.pwi gotoRaDecJ2000")) == 1
+        assert sent.matching("lvm.skye.guider guide") == []
+
     async def test_sky_not_requested(
         self, observer: GortObserver, tile: Tile, lvm: SimulatedLVM
     ) -> None:

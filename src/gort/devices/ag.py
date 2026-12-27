@@ -291,6 +291,23 @@ class AGSet(GortDeviceSet[AG]):
 
         return True
 
+    def has_camera(self, telescope: str, failed: Collection[str]) -> bool:
+        """Returns :obj:`True` if a telescope has at least one working camera.
+
+        Parameters
+        ----------
+        telescope
+            The name of the telescope.
+        failed
+            The names of the cameras that are not working, e.g., ``sci-east``.
+
+        """
+
+        return any(
+            ip is not None and f"{telescope}-{side}" not in failed
+            for side, ip in self[telescope].ips.items()
+        )
+
     def can_observe(self, failed: Collection[str]) -> bool:
         """Returns :obj:`True` if it is possible to observe without some cameras.
 
@@ -304,16 +321,10 @@ class AGSet(GortDeviceSet[AG]):
 
         """
 
-        def has_camera(telescope: str) -> bool:
-            return any(
-                ip is not None and f"{telescope}-{side}" not in failed
-                for side, ip in self[telescope].ips.items()
-            )
-
         return (
-            has_camera("sci")
-            and has_camera("spec")
-            and (has_camera("skye") or has_camera("skyw"))
+            self.has_camera("sci", failed)
+            and self.has_camera("spec", failed)
+            and (self.has_camera("skye", failed) or self.has_camera("skyw", failed))
         )
 
     async def list_alive_cameras(self):

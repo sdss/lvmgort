@@ -425,6 +425,7 @@ class ObserverOverwatcher(OverwatcherModule):
                         run_cleanup=False,
                         cleanup_on_interrupt=True,
                         show_progress=False,
+                        guide_telescopes=self.get_guide_telescopes(),
                     )
 
                     n_tile_positions += 1
@@ -569,6 +570,28 @@ class ObserverOverwatcher(OverwatcherModule):
 
         return True
 
+    def get_guide_telescopes(self) -> list[str] | None:
+        """Returns the telescopes on which to guide, or :obj:`None` for all.
+
+        Skips the sky telescopes without working cameras. They cannot guide, and we
+        would wait for them until the acquisition times out.
+
+        """
+
+        failed = self.overwatcher.troubleshooter.failed_cameras
+        skip = [
+            telescope
+            for telescope in ["skye", "skyw"]
+            if not self.gort.ags.has_camera(telescope, failed)
+        ]
+
+        if len(skip) == 0:
+            return None
+
+        self.log.warning(f"Not guiding on {', '.join(skip)}: no working AG cameras.")
+
+        return [tel for tel in ["sci", "skye", "skyw", "spec"] if tel not in skip]
+
     async def pre_observe_checks(self) -> float:
         """Runs pre-observe checks."""
 
@@ -593,7 +616,12 @@ class ObserverOverwatcher(OverwatcherModule):
         acq_failed_recipe = AcquisitionFailedRecipe(self.overwatcher.troubleshooter)
 
         self.log.debug("Checking AG cameras.")
-        if len(await acq_failed_recipe.get_failed_cameras()) > 0:
+        failed_cameras = await acq_failed_recipe.get_failed_cameras()
+
+        # Forget the cameras that have recovered.
+        self.overwatcher.troubleshooter.failed_cameras &= failed_cameras
+
+        if len(failed_cameras) > 0:
             self.log.error("Not all AG cameras work. Running troubleshooting recipe.")
             try:
                 await acq_failed_recipe._handle_disconnected_cameras()

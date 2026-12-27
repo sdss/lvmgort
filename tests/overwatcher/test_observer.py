@@ -264,6 +264,7 @@ class TestLoop:
             "run_cleanup": False,
             "cleanup_on_interrupt": True,
             "show_progress": False,
+            "guide_telescopes": None,
         }
 
     async def test_error(
@@ -410,10 +411,14 @@ class TestLoop:
         )
 
     @pytest.mark.parametrize(
-        "cameras",
+        "cameras,guide_telescopes",
         [
-            ["10.8.38.111"],  # One of the science cameras.
-            ["10.8.38.113", "10.8.38.114"],  # Both cameras of a sky telescope.
+            # One of the science cameras.
+            (["10.8.38.111"], None),
+            # One of the cameras of a sky telescope.
+            (["10.8.38.113"], None),
+            # Both cameras of a sky telescope.
+            (["10.8.38.113", "10.8.38.114"], ["sci", "skyw", "spec"]),
         ],
     )
     async def test_some_cameras_not_pinging(
@@ -425,6 +430,7 @@ class TestLoop:
         api: SimulatedAPI,
         clock: Clock,
         cameras: list[str],
+        guide_telescopes: list[str] | None,
     ) -> None:
         """Continues observing without them, and tries to recover them only once."""
 
@@ -436,6 +442,13 @@ class TestLoop:
         assert ready.state.enabled
         assert ready.observer.is_observing
         assert api.requests.count("GET /macros/power_cycle_ag_cameras") == 1
+        assert tiles.kwargs["guide_telescopes"] == guide_telescopes
+
+        # If the cameras come back they are used again.
+        pings.clear()
+        await clock.advance(2100)
+        assert ready.troubleshooter.failed_cameras == set()
+        assert tiles.kwargs["guide_telescopes"] is None
 
     async def test_errored_specs(
         self,

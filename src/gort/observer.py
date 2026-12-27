@@ -272,6 +272,7 @@ class GortObserver:
         run_cleanup: bool = True,
         adjust_focus: bool = True,
         cleanup_on_interrupt: bool = True,
+        guide_telescopes: list[str] | None = None,
     ) -> tuple[bool, list[Exposure]]:
         """Performs all the operations necessary to observe a tile.
 
@@ -331,6 +332,9 @@ class GortObserver:
         cleanup_on_interrupt
             If ``True``, registers a signal handler to catch interrupts and
             run the cleanup routine.
+        guide_telescopes
+            The list of telescopes to acquire and guide. The others are slewed to
+            their fields but do not guide. By default all telescopes are guided.
 
         """
 
@@ -445,6 +449,7 @@ class GortObserver:
                 await self.acquire(
                     guide_tolerance=guide_tolerance,
                     timeout=acquisition_timeout,
+                    telescopes=guide_telescopes,
                 )
 
             else:
