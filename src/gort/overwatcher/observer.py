@@ -122,9 +122,12 @@ class ObserverOverwatcher(OverwatcherModule):
         self._schedule_shutdown: bool = False
 
         self.force_focus: bool = False  # Force focus before the next tile
+        self._last_failed_focus: float | None = None  # Time of the last failed sweep
 
     async def reset(self):
         """Resets the observer module."""
+
+        self._last_failed_focus = None
 
         # Check if we have already focused this MJD.
         if (sjd := self.overwatcher.ephemeris.sjd) is not None:
@@ -531,6 +534,13 @@ class ObserverOverwatcher(OverwatcherModule):
         if is_error and on_error:
             return True
 
+        # If the last sweep failed, wait before trying again. Otherwise we would run
+        # a sweep before each tile.
+        retry_interval = focus_config.get("retry_interval", 3600)
+        last_failed = self._last_failed_focus
+        if last_failed is not None and time() - last_failed < retry_interval:
+            return False
+
         if focus_every <= 0:
             # Do not run a focus sweep ever, except maybe once per MJD.
             if require_mjd_sweep:
@@ -546,7 +556,18 @@ class ObserverOverwatcher(OverwatcherModule):
         return self.mjd_focus is False or focus_age is None or focus_age > focus_every
 
     async def focus_sweep(self):
-        """Performs a focus sweep."""
+        """Performs a focus sweep.
+
+        If it fails twice, warns and returns :obj:`False`. The observations continue
+        with the focus estimated from the temperature, which is set for each tile.
+
+        """
+
+        async def focus():
+            # Skip the sky telescopes without working cameras. They cannot focus.
+            telescopes = self.get_guide_telescopes()
+            if not await self.gort.guiders.focus(telescopes=telescopes):
+                raise GortError("Some telescopes did not find a valid focus.")
 
         # Retry focusing up to 2 times with a 10 second delay and a 150 second timeout.
         focus_retrier = Retrier(max_attempts=2, delay=10, timeout=150)
@@ -554,16 +575,20 @@ class ObserverOverwatcher(OverwatcherModule):
         try:
             self.focusing = True
             await self.notify("Focusing telescopes.")
-            await focus_retrier(self.gort.guiders.focus)()
+            await focus_retrier(focus)()
         except Exception as err:
             await self.notify(
-                f"Failed twice while focusing the telescopes: {decap(err)}",
-                level="error",
+                f"Failed twice while focusing the telescopes: "
+                f"{decap(err, add_period=True)} Continuing without a focus sweep.",
+                level="warning",
             )
+            self._last_failed_focus = time()
             return False
         finally:
             self.force_focus = False
             self.focusing = False
+
+        self._last_failed_focus = None
 
         # Indicate that we have performed a focus sweep this MJD.
         if not self.mjd_focus:

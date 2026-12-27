@@ -18,7 +18,6 @@ from gort import Gort
 from gort.enums import GuiderStatus
 from gort.exceptions import ErrorCode, GortGuiderError, RemoteCommandError
 
-from ..markers import bug
 from ..simulation import Clock, SentCommands, SimulatedLVM
 
 
@@ -250,12 +249,25 @@ class TestFocus:
         await gort_client.guiders.focus(inplace=True, guess=33)
         assert all("33" in command for command in sent.matching("guider focus"))
 
-    @bug("a telescope that fails to focus is not detected, and the sweep is successful")
     async def test_all_fails(
+        self, sci: Guider, gort_client: Gort, sent: SentCommands, logs: LogRecorder
+    ) -> None:
+        """It fails if any of the telescopes fails."""
+
+        sent.fail(f"{GUIDER} focus")
+        assert await gort_client.guiders.focus() is False
+        assert "ERROR (GuiderSet) Failed to focus: sci." in logs
+
+    async def test_some_telescopes(
         self, sci: Guider, gort_client: Gort, sent: SentCommands
     ) -> None:
         sent.fail(f"{GUIDER} focus")
-        assert await gort_client.guiders.focus() is False
+        assert await gort_client.guiders.focus(telescopes=["spec", "skye"]) is True
+        commands = sent.matching("guider focus")
+        assert {cmd.split()[0] for cmd in commands} == {
+            "lvm.spec.guider",
+            "lvm.skye.guider",
+        }
 
     async def test_step_size(
         self, sci: Guider, gort_client: Gort, sent: SentCommands

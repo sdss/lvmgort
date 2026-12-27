@@ -149,12 +149,10 @@ class TestSexagesimal:
         coords = radec_sexagesimal_to_decimal("30:30:00", "0:0:0", ra_is_hours=False)
         assert coords == pytest.approx((30.5, 0))
 
-    @bug("the seconds of a negative declination have the wrong sign")
     def test_negative_seconds(self) -> None:
         _, dec = radec_sexagesimal_to_decimal("0:0:0", "-10:30:36")
         assert dec == pytest.approx(-10.51)
 
-    @bug("declinations between -1 and 0 degrees lose the sign")
     def test_negative_zero(self) -> None:
         _, dec = radec_sexagesimal_to_decimal("0:0:0", "-00:30:00")
         assert dec == pytest.approx(-0.5)

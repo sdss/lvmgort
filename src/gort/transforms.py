@@ -270,30 +270,34 @@ def fibre_slew_coordinates(
     return ra + ra_off, dec + dec_off
 
 
+def _sexagesimal_to_decimal(value: str) -> float | None:
+    """Converts a sexagesimal string to decimal, or :obj:`None` if it is not valid."""
+
+    match = re.match(r"([+-]?)(\d+?)[:hd\s](\d+)[:m\s](\d*\.?\d*)", value)
+    if match is None:
+        return None
+
+    # The sign applies to all the elements, also if the first one is zero.
+    sign, *elements = match.groups()
+    whole, minutes, seconds = map(float, elements)
+    decimal = whole + minutes / 60 + seconds / 3600
+
+    return -decimal if sign == "-" else decimal
+
+
 def radec_sexagesimal_to_decimal(ra: str, dec: str, ra_is_hours: bool = True):
     """Converts a string of sexagesimal RA and Dec to decimal."""
 
-    ra_match = re.match(r"([+-]?\d+?)[:hd\s](\d+)[:m\s](\d*\.?\d*)", ra)
-    if ra_match is None:
+    ra_deg = _sexagesimal_to_decimal(ra)
+    if ra_deg is None:
         raise ValueError("Invalid format for RA.")
-
-    ra_groups = ra_match.groups()
-    ra_deg = float(ra_groups[0]) + float(ra_groups[1]) / 60 + float(ra_groups[2]) / 3600
 
     if ra_is_hours:
         ra_deg *= 15
 
-    dec_match = re.match(r"([+-]?\d+?)[:hd\s](\d+)[:m\s](\d*\.?\d*)", dec)
-    if dec_match is None:
+    dec_deg = _sexagesimal_to_decimal(dec)
+    if dec_deg is None:
         raise ValueError("Invalid format for Dec.")
-
-    dec_groups = dec_match.groups()
-    dec_deg = float(dec_groups[0])
-
-    if dec_deg >= 0:
-        dec_deg += float(dec_groups[1]) / 60 + float(dec_groups[2]) / 3600
-    else:
-        dec_deg -= float(dec_groups[1]) / 60 - float(dec_groups[2]) / 3600
 
     return ra_deg, dec_deg
 
