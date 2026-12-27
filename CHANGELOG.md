@@ -40,6 +40,12 @@
   * Exposures with `async_readout` now complete, with `error=True`, if the readout or the verification of the files fails. Before, they never completed. The error is logged and an error event is emitted.
   * Fix observing tiles without sky positions, which failed when registering the exposure.
   * Fix observing a second dither position of tiles without standards.
+* [#67](https://github.com/sdss/lvmgort/pull/67):
+  * Fix `mark_exposure_bad()`, which could change the completion status of a different dither position.
+  * Include the last standard observed when registering an exposure with the scheduler.
+  * Fix observing tiles with exposures of five seconds or less, which failed when registering the exposure.
+  * Do not register with the scheduler the exposures that are interrupted, for example when stopping the observations immediately.
+  * Do not modify the header passed when exposing the spectrographs. The object name was reused if the same header was passed again.
 * Fix the safety task of the Overwatcher, which stopped protecting the dome after several failures. It now never ends, closes the dome if there is no safety data for three minutes, and keeps trying to close the dome until it succeeds or the conditions are safe.
 * Keep the last known alerts if the request for the alerts times out or does not include the weather, instead of considering that it is safe. If there is no new data for three minutes (before, five) it is considered unsafe.
 * Engineering mode no longer overrides the alerts. In unsafe conditions the Overwatcher does not open the dome or observe, and closes the dome if it is open, regardless of engineering mode.

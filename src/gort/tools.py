@@ -275,7 +275,7 @@ def mark_exposure_bad(tile_id: int, dither_position: int = 0):
             raise ValueError("No matching tile-position.")
 
         completion_status.update(done=False).where(
-            completion_status.c.pk == dither_pk[0].pk
+            completion_status.c.dither_pk == dither_pk[0].pk
         ).execute()
 
 
