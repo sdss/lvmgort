@@ -45,6 +45,7 @@
 * [#57](https://github.com/sdss/lvmgort/pull/57):
   * Add a test suite that runs the library, the recipes, the CLI, and the Overwatcher against a simulated observatory. Known bugs are marked as expected failures.
   * Fix the Docker workflow for pull requests from branches with a `/` in the name.
+* [#63](https://github.com/sdss/lvmgort/pull/63): Run the tests in parallel in CI with `pytest-xdist`, and measure the coverage only with Python 3.14.
 * Update the Ruff and ty configurations and fix all the issues reported by them.
 
 

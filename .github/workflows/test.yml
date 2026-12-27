@@ -36,6 +36,8 @@ jobs:
     env:
       OBSERVATORY: 'LCO'
       UV_PYTHON: ${{ matrix.python-version }}
+      # Coverage is much slower in Python 3.12 and 3.13. Measure it only once.
+      COVERAGE_PYTHON: '3.14'
 
     steps:
       - uses: actions/checkout@v7
@@ -51,9 +53,10 @@ jobs:
 
       - name: Test with pytest
         run: |
-          uv run --no-sync pytest tests/
+          uv run --no-sync pytest tests/ -n 4 ${{ matrix.python-version != env.COVERAGE_PYTHON && '--no-cov' || '' }}
 
       - name: Upload coverage to Codecov
+        if: matrix.python-version == env.COVERAGE_PYTHON
         uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
