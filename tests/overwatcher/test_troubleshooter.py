@@ -344,7 +344,7 @@ class TestAcquisitionFailed:
         pings: set[str],
         api: SimulatedAPI,
     ) -> None:
-        pings.add("10.8.38.111")
+        pings.add("10.8.38.117")
         api.tasks("GET /macros/power_cycle_ag_cameras")
 
         assert not await ready.troubleshooter.handle(acquisition_error())
@@ -355,7 +355,7 @@ class TestAcquisitionFailed:
     async def test_power_cycle_times_out(
         self, ready: Overwatcher, pings: set[str], api: SimulatedAPI, clock: Clock
     ) -> None:
-        pings.add("10.8.38.111")
+        pings.add("10.8.38.117")
         api.tasks("GET /macros/power_cycle_ag_cameras")
         api.set("GET /tasks/power_cycle_ag_cameras/ready", False)
 
@@ -376,8 +376,8 @@ class TestAcquisitionFailed:
     ) -> None:
         """If they ping but do not reply after the power cycle, restart the actors."""
 
-        pings.add("10.8.38.111")
-        camera = lvm.ag_cameras["sci"].pop("east")
+        pings.add("10.8.38.117")
+        camera = lvm.ag_cameras["spec"].pop("east")
         api.tasks("GET /macros/power_cycle_ag_cameras")
         api.set(
             "GET /tasks/power_cycle_ag_cameras/result",
@@ -385,7 +385,7 @@ class TestAcquisitionFailed:
         )
         restart = "GET /kubernetes/deployments/lvmagcam/restart"
         if recovers:
-            api.set(restart, lambda _: lvm.ag_cameras["sci"].update(east=camera))
+            api.set(restart, lambda _: lvm.ag_cameras["spec"].update(east=camera))
 
         recipe: Any = ready.troubleshooter.recipes["acquisition_failed"]
         if recovers:
@@ -397,3 +397,63 @@ class TestAcquisitionFailed:
                 await recipe._handle_disconnected_cameras()
 
         assert restart in api.requests
+
+    async def test_continues_without_camera(
+        self,
+        ready: Overwatcher,
+        pings: set[str],
+        api: SimulatedAPI,
+        notifications: Notifications,
+    ) -> None:
+        """If the camera is not needed it continues, and does not try again."""
+
+        ts = ready.troubleshooter
+        power_cycle = "GET /macros/power_cycle_ag_cameras"
+
+        pings.add("10.8.38.111")
+        api.tasks(power_cycle)
+
+        assert await ts.handle(acquisition_error())
+        assert ready.state.enabled
+        assert ts.failed_cameras == {"sci-east"}
+        assert notifications.matching(
+            "ERROR AG cameras sci-east cannot be recovered: error"
+        )
+        assert api.requests.count("PUT /tile_status") == 1
+        assert api.requests.count(power_cycle) == 1
+
+        recipe: Any = ts.recipes["acquisition_failed"]
+        assert not await recipe._handle_disconnected_cameras()
+        assert api.requests.count(power_cycle) == 1
+
+        # If another camera fails it tries again. Now sci does not have any camera.
+        pings.add("10.8.38.112")
+        with pytest.raises(TroubleshooterCriticalError):
+            await recipe._handle_disconnected_cameras()
+        assert api.requests.count(power_cycle) == 2
+
+        # The cameras that recover are forgotten.
+        pings.clear()
+        assert not await recipe._handle_disconnected_cameras()
+        assert ts.failed_cameras == set()
+
+        # It tries again when the observing loop restarts.
+        ts.failed_cameras.add("sci-east")
+        await ts.reset(clear_all_tracking=True)
+        assert ts.failed_cameras == set()
+
+    async def test_recovered_after_time_out(
+        self, ready: Overwatcher, pings: set[str], api: SimulatedAPI
+    ) -> None:
+        """The power cycle is not reported as complete but the cameras work."""
+
+        def ready_callback(_: Any) -> bool:
+            pings.clear()
+            return False
+
+        pings.add("10.8.38.117")
+        api.tasks("GET /macros/power_cycle_ag_cameras")
+        api.set("GET /tasks/power_cycle_ag_cameras/ready", ready_callback)
+
+        recipe: Any = ready.troubleshooter.recipes["acquisition_failed"]
+        assert await recipe._handle_disconnected_cameras()

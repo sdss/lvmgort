@@ -593,11 +593,8 @@ class ObserverOverwatcher(OverwatcherModule):
         acq_failed_recipe = AcquisitionFailedRecipe(self.overwatcher.troubleshooter)
 
         self.log.debug("Checking AG cameras.")
-        ag_pings = await acq_failed_recipe.ping_ag_cameras()
-        cameras_alive = await acq_failed_recipe.all_cameras_alive()
-
-        if not all(ag_pings.values()) or not cameras_alive:
-            self.log.error("Not all AG cameras ping. Running troubleshooting recipe.")
+        if len(await acq_failed_recipe.get_failed_cameras()) > 0:
+            self.log.error("Not all AG cameras work. Running troubleshooting recipe.")
             try:
                 await acq_failed_recipe._handle_disconnected_cameras()
             except TroubleshooterCriticalError as err:
@@ -606,8 +603,8 @@ class ObserverOverwatcher(OverwatcherModule):
                     level="error",
                 )
 
-                # Shut down. Otherwise the loop would start again and keep trying
-                # to recover the cameras.
+                # It is not possible to observe without these cameras. Shut down.
+                # Otherwise the loop would start again and keep trying to recover them.
                 await self.overwatcher.troubleshooter.handle_critical(err)
                 return False
 

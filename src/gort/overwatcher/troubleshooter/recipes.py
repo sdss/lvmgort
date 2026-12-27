@@ -17,7 +17,7 @@ from lvmopstools.utils import is_host_up
 
 from gort.enums import ErrorCode
 from gort.exceptions import TroubleshooterCriticalError
-from gort.tools import decap, run_lvmapi_task, set_tile_status
+from gort.tools import decap, ensure_period, run_lvmapi_task, set_tile_status
 
 
 if TYPE_CHECKING:
@@ -140,8 +140,74 @@ class AcquisitionFailedRecipe(TroubleshooterRecipe):
 
         return len(await self.gort.ags.list_alive_cameras()) == self.gort.ags.n_cameras
 
-    async def _handle_disconnected_cameras(self):
-        """Handle disconnected cameras."""
+    async def get_failed_cameras(self) -> set[str]:
+        """Returns the cameras that do not ping or that do not report their status."""
+
+        pings = await self.ping_ag_cameras()
+        alive = await self.gort.ags.list_alive_cameras()
+
+        return {camera for camera in pings if not pings[camera] or camera not in alive}
+
+    async def _handle_disconnected_cameras(self) -> bool:
+        """Handle disconnected cameras.
+
+        If some cameras cannot be recovered but it is possible to observe without
+        them, does not try to recover them again until the observing loop restarts.
+
+        Returns
+        -------
+        recovered
+            :obj:`True` if there were failed cameras and all have been recovered.
+
+        Raises
+        ------
+        TroubleshooterCriticalError
+            If the cameras cannot be recovered and it is not possible to observe
+            without them.
+
+        """
+
+        known = self.troubleshooter.failed_cameras
+
+        failed = await self.get_failed_cameras()
+        any_failed = len(failed) > 0
+        known &= failed  # Forget the cameras that have recovered.
+
+        if failed and failed <= known and self.gort.ags.can_observe(failed):
+            self.troubleshooter.log.warning(
+                f"Observing without AG cameras: {', '.join(sorted(failed))}."
+            )
+            return False
+
+        error: Exception | None = None
+        try:
+            if await self._recover_cameras():
+                known.clear()
+                return True
+        except Exception as err:
+            error = err
+
+        failed = await self.get_failed_cameras()
+
+        if not self.gort.ags.can_observe(failed):
+            if error:
+                raise error
+            return False
+
+        if failed:
+            known |= failed
+            reason = f": {decap(error)}" if error else ""
+            await self.notify(
+                f"AG cameras {', '.join(sorted(failed))} cannot be recovered"
+                f"{ensure_period(reason)} Continuing observations without them.",
+                level="error",
+            )
+
+        # If they failed but they all work now, they have been recovered.
+        return any_failed and not failed
+
+    async def _recover_cameras(self) -> bool:
+        """Tries to recover the cameras that are not working."""
 
         # First check if all the cameras are connected.
         # If not, for now we don't have an automatic way to recover.

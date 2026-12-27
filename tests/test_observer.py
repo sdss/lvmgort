@@ -353,7 +353,7 @@ class TestAcquisition:
         lvm: SimulatedLVM,
         logs: LogRecorder,
     ) -> None:
-        """The sky telescopes are not required, but it waits for them."""
+        """Only one sky telescope is required, but it waits for both."""
 
         lvm.separations["skye"] = [50.0]
         success, _ = await observer.observe_tile(
@@ -362,6 +362,41 @@ class TestAcquisition:
         assert success
         assert "WARNING (GortObserver) Some acquisitions timed out." in logs
         assert "WARNING (GortObserver) skye telescope is not guiding." in logs
+
+    @pytest.mark.parametrize("telescopes", [["skye", "skyw"], ["skye"]])
+    async def test_no_sky(
+        self,
+        observer: GortObserver,
+        tile: Tile,
+        lvm: SimulatedLVM,
+        telescopes: list[str],
+    ) -> None:
+        """It fails if none of the sky telescopes with coordinates is guiding."""
+
+        for telescope in ["skye", "skyw"]:
+            lvm.separations[telescope] = [50.0]
+            if telescope not in telescopes:
+                tile.sky_coords.pop(telescope)
+
+        with pytest.raises(GortObserverError, match="none of the sky") as err:
+            await observer.observe_tile(
+                tile, run_cleanup=False, exposure_time=10, acquisition_timeout=60
+            )
+
+        assert err.value.error_code == ErrorCode.ACQUISITION_FAILED
+        assert err.value.payload["tile_id"] == 1234
+        assert lvm.exposures == []
+        assert set(lvm.guider_status.values()) == {GuiderStatus.IDLE}
+
+    async def test_sky_not_requested(
+        self, observer: GortObserver, tile: Tile, lvm: SimulatedLVM
+    ) -> None:
+        """If the sky telescopes are not used they are not required."""
+
+        observer.set_tile(tile)
+        await observer.acquire(telescopes=["sci"])
+        assert lvm.guider_status["sci"] & GuiderStatus.GUIDING
+        await observer.finish_observation()
 
     async def test_no_standards(
         self,

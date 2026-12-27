@@ -215,6 +215,24 @@ class TestCheck:
         assert await gort_client.ags.check_cameras()
 
 
+@pytest.mark.parametrize(
+    "failed,can_observe",
+    [
+        ([], True),
+        (["sci-east"], True),
+        (["sci-east", "sci-west"], False),
+        (["spec-east"], False),
+        (["skye-east", "skye-west"], True),
+        (["sci-west", "skye-east", "skyw-east", "skyw-west"], True),
+        (["skye-east", "skye-west", "skyw-east", "skyw-west"], False),
+    ],
+)
+def test_can_observe(gort_client: Gort, failed: list[str], can_observe: bool) -> None:
+    """At least one camera in sci, in spec, and in one of the sky telescopes."""
+
+    assert gort_client.ags.can_observe(failed) is can_observe
+
+
 class TestOffline:
     """Cameras that are disabled in the configuration."""
 

@@ -726,6 +726,23 @@ class GortObserver:
                 if "sky" in tel and not is_guiding:
                     self.write_to_log(f"{tel} telescope is not guiding.", "warning")
 
+            # We can observe with only one sky telescope, but not without any.
+            sky_guiding = [
+                guide_status[ii][0]
+                for ii, tel in enumerate(guide_on_telescopes)
+                if "sky" in tel
+            ]
+            if len(sky_guiding) > 0 and not any(sky_guiding):
+                raise GortObserverError(
+                    "None of the sky telescopes is guiding.",
+                    error_code=ErrorCode.ACQUISITION_FAILED,
+                    payload={
+                        "observer": True,
+                        "tile_id": self.tile.tile_id,
+                        "telescope": "sky",
+                    },
+                )
+
         except Exception:
             self.write_to_log("Stopping guide loops.", "warning")
             await self.gort.guiders.stop()

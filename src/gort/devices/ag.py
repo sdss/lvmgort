@@ -10,12 +10,16 @@ from __future__ import annotations
 
 import asyncio
 
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from gort.devices.core import GortDevice, GortDeviceSet
 from gort.exceptions import GortDeviceError
 from gort.gort import Gort
 from gort.tools import ping_host, run_lvmapi_task
+
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
 
 
 __all__ = ["AG", "AGSet"]
@@ -286,6 +290,31 @@ class AGSet(GortDeviceSet[AG]):
             await self.check_cameras(allow_power_cycle=False)
 
         return True
+
+    def can_observe(self, failed: Collection[str]) -> bool:
+        """Returns :obj:`True` if it is possible to observe without some cameras.
+
+        The science and spectrophotometric telescopes, and at least one of the sky
+        telescopes, need a working camera.
+
+        Parameters
+        ----------
+        failed
+            The names of the cameras that are not working, e.g., ``sci-east``.
+
+        """
+
+        def has_camera(telescope: str) -> bool:
+            return any(
+                ip is not None and f"{telescope}-{side}" not in failed
+                for side, ip in self[telescope].ips.items()
+            )
+
+        return (
+            has_camera("sci")
+            and has_camera("spec")
+            and (has_camera("skye") or has_camera("skyw"))
+        )
 
     async def list_alive_cameras(self):
         """Returns a list of cameras found alive and well.

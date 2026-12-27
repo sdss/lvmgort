@@ -81,6 +81,9 @@ class Troubleshooter:
 
         self.error_tracking: dict[int, ErrorTrackingDict] = {}
 
+        #: AG cameras that could not be recovered but that are not needed to observe.
+        self.failed_cameras: set[str] = set()
+
     async def reset(self, clear_all_tracking: bool = False):
         """Resets the troubleshooter to its initial state."""
 
@@ -88,6 +91,7 @@ class Troubleshooter:
 
         if clear_all_tracking:
             self.error_tracking.clear()
+            self.failed_cameras.clear()
 
         for hash in self.error_tracking.copy():
             error = self.error_tracking[hash]

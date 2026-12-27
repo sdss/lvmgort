@@ -389,7 +389,7 @@ class TestLoop:
         """If the cameras cannot be recovered it stops observing and shuts down."""
 
         api.tasks("GET /macros/power_cycle_ag_cameras")
-        pings.add("10.8.38.111")
+        pings.add("10.8.38.117")
         await clock.advance(1200)
 
         assert len(tiles) == 1
@@ -408,6 +408,34 @@ class TestLoop:
         assert (
             api.requests.count("GET /macros/power_cycle_ag_cameras") == n_power_cycles
         )
+
+    @pytest.mark.parametrize(
+        "cameras",
+        [
+            ["10.8.38.111"],  # One of the science cameras.
+            ["10.8.38.113", "10.8.38.114"],  # Both cameras of a sky telescope.
+        ],
+    )
+    async def test_some_cameras_not_pinging(
+        self,
+        observing: None,
+        ready: Overwatcher,
+        tiles: Tiles,
+        pings: set[str],
+        api: SimulatedAPI,
+        clock: Clock,
+        cameras: list[str],
+    ) -> None:
+        """Continues observing without them, and tries to recover them only once."""
+
+        api.tasks("GET /macros/power_cycle_ag_cameras")
+        pings.update(cameras)
+        await clock.advance(5000)
+
+        assert len(tiles) >= 4
+        assert ready.state.enabled
+        assert ready.observer.is_observing
+        assert api.requests.count("GET /macros/power_cycle_ag_cameras") == 1
 
     async def test_errored_specs(
         self,
