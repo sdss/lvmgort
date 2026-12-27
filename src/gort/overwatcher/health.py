@@ -86,6 +86,7 @@ class ActorHealthMonitorTask(OverwatcherModuleTask["HealthOverwatcher"]):
 
         while True:
             actor_status: dict[str, bool] = {}
+            failed: list[str] = []
 
             try:
                 actor_status = await get_actor_ping(

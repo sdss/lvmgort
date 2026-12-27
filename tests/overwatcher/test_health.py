@@ -20,8 +20,6 @@ from gort.overwatcher.helpers.health import (
     run_post_restart_actions,
 )
 
-from ..markers import bug
-
 
 if TYPE_CHECKING:
     from gort import Gort
@@ -299,7 +297,6 @@ class TestActorHealth:
         assert restarted(api) == ["lvmecp"]
 
 
-@bug("'failed' is not defined if the first ping fails, and the task ends with an error")
 async def test_ping_fails(
     ready: Overwatcher, api: SimulatedAPI, clock: Clock, logs: LogRecorder
 ) -> None:
@@ -307,10 +304,11 @@ async def test_ping_fails(
     await ready.health.run()
     await clock.advance(20)
 
+    assert "Failed to check actor health" in logs
     assert "Task 'actor_health_monitor_task' failed" not in logs
+    assert ready.state.enabled
 
 
-@bug("the error handler uses the actors that failed before, and shuts down")
 async def test_ping_fails_after_restart(
     ready: Overwatcher, api: SimulatedAPI, clock: Clock, deployments: None
 ) -> None:

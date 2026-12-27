@@ -49,11 +49,16 @@ class OverwatcherBaseTask:
     async def cancel(self):
         """Cancels the task."""
 
-        await cancel_task(self._task_runner)
+        # Stop the monitoring first. Otherwise it could restart the task that is
+        # being cancelled.
         await cancel_task(self._heartbeat_task)
-
-        self._task_runner = None
         self._heartbeat_task = None
+
+        try:
+            await cancel_task(self._task_runner)
+        except Exception as err:
+            self._log.error(f"Task {self.name!r} failed while cancelling: {decap(err)}")
+        self._task_runner = None
 
         self._log.debug(f"Task {self.name!r} was cancelled.")
 
@@ -81,6 +86,7 @@ class OverwatcherBaseTask:
                 if self.keep_alive:
                     self._log.warning(f"Task {self.name!r} was cancelled. Restarting.")
                     self._task_runner = asyncio.create_task(self.task())
+                    continue
                 return
 
             if self._task_runner.done():
@@ -152,6 +158,14 @@ class OverwatcherModuleTask[OverwatcherModule_T: "OverwatcherModule"](
         self._module = module
 
         await super().run()
+
+    async def restart(self):
+        """Restarts the task, with the same module."""
+
+        module = self.module
+
+        await self.cancel()
+        await self.run(module)
 
 
 class OverwatcherModule:

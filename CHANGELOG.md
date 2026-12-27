@@ -28,6 +28,10 @@
   * Report an error if the ECP does not provide the status of the emergency stops, instead of assuming that they are released.
   * Do not move the K-mirror, focuser, or fibre selector if homing a telescope fails because the enclosure is in local mode.
   * A zero point exactly at the limit between good and poor transparency is considered poor, instead of bad, which closed the dome.
+* [#64](https://github.com/sdss/lvmgort/pull/64):
+  * Keep monitoring the tasks of the Overwatcher after one is cancelled and restarted. Before, it was not restarted if it stopped again.
+  * Fix `restart()` for the tasks of the Overwatcher modules, which always failed.
+  * Fix the actor health task when the actors cannot be pinged because the LVM API fails. It ended with an error if it was the first ping, and could shut down the Overwatcher due to actors that had already been restarted.
 * Fix the safety task of the Overwatcher, which stopped protecting the dome after several failures. It now never ends, closes the dome if there is no safety data for three minutes, and keeps trying to close the dome until it succeeds or the conditions are safe.
 * Keep the last known alerts if the request for the alerts times out or does not include the weather, instead of considering that it is safe. If there is no new data for three minutes (before, five) it is considered unsafe.
 * Engineering mode no longer overrides the alerts. In unsafe conditions the Overwatcher does not open the dome or observe, and closes the dome if it is open, regardless of engineering mode.

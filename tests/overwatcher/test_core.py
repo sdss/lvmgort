@@ -21,8 +21,6 @@ from gort.overwatcher.core import (
     OverwatcherModuleTask,
 )
 
-from ..markers import bug
-
 
 if TYPE_CHECKING:
     from gort.overwatcher import Overwatcher
@@ -112,7 +110,6 @@ async def test_cancelled_task_is_restarted(clock: Clock) -> None:
     await task.cancel()
 
 
-@bug("the monitoring stops after restarting a task that was cancelled")
 async def test_cancelled_task_is_restarted_twice(clock: Clock) -> None:
     task = make_task(True, True, duration=100)
     await task.run()
@@ -125,6 +122,69 @@ async def test_cancelled_task_is_restarted_twice(clock: Clock) -> None:
     n_runs = task.n_runs
     await task.cancel()
     assert n_runs == 3
+
+
+async def test_cancelled_task_is_not_restarted(clock: Clock) -> None:
+    task = make_task(False, True, duration=100)
+    await task.run()
+    await clock.advance(1)
+    assert task._task_runner is not None
+    task._task_runner.cancel()
+    await clock.advance(5)
+
+    assert task.n_runs == 1
+    await task.cancel()
+
+
+class SlowTask(Task):
+    """A task that needs some time to stop, and that may fail while stopping."""
+
+    async def task(self):
+        try:
+            await super().task()
+        finally:
+            await asyncio.sleep(3)
+            if self.error:
+                raise self.error
+
+
+@pytest.mark.parametrize("error", [None, ValueError("It failed.")])
+async def test_cancel_slow_task(clock: Clock, error: Exception | None) -> None:
+    """The monitoring does not restart a task that is being cancelled."""
+
+    task = SlowTask(error=error, duration=100)
+    await task.run()
+    await clock.advance(1)
+    heartbeat = task._heartbeat_task
+    assert heartbeat is not None
+
+    cancelling = asyncio.create_task(task.cancel())
+    await clock.advance(1)
+    assert heartbeat.cancelled()
+
+    await clock.advance(20)
+    await cancelling
+    assert task.n_runs == 1
+    assert task._task_runner is None
+
+
+async def test_restart_method_fails_cancelling(clock: Clock) -> None:
+    """The task starts again even if the previous one fails while stopping."""
+
+    task = SlowTask(error=ValueError("It failed."), duration=100)
+    await task.run()
+    await clock.advance(1)
+    restarting = asyncio.create_task(task.restart())
+    await clock.advance(10)
+    await restarting
+
+    assert task.n_runs == 2
+    assert task._task_runner is not None and not task._task_runner.done()
+
+    task.error = None
+    cancelling = asyncio.create_task(task.cancel())
+    await clock.advance(10)
+    await cancelling
 
 
 async def test_base_task_not_implemented() -> None:
@@ -148,10 +208,30 @@ async def test_module_task_without_module() -> None:
         _ = OverwatcherModuleTask().module
 
 
-@bug("the tasks of the modules need the module to run, and restart() does not have it")
 async def test_module_task_restart(ready: Overwatcher, clock: Clock) -> None:
     await ready.safety.run()
-    await ready.safety.tasks[0].restart()
+    task = ready.safety.tasks[0]
+    previous = task._task_runner
+
+    await task.restart()
+    assert task.module is ready.safety
+    assert previous is not None and previous.cancelled()
+
+    # The new task is also monitored.
+    assert task._task_runner is not None and task._task_runner is not previous
+    restarted = task._task_runner
+    await clock.advance(1)
+    restarted.cancel()
+    await clock.advance(3)
+    assert task._task_runner is not restarted
+    assert not task._task_runner.done()
+
+    await ready.safety.cancel()
+
+
+async def test_module_task_restart_without_module() -> None:
+    with pytest.raises(GortError, match="not been associated with a module"):
+        await OverwatcherModuleTask().restart()
 
 
 async def test_module(ready: Overwatcher, clock: Clock) -> None:
