@@ -208,7 +208,8 @@ class Exposure(asyncio.Future["Exposure"]):
 
         await self.specs.reset()
 
-        header = header or {}
+        # Make a copy, since we and the hooks modify it.
+        header = dict(header or {})
 
         # Set object name for header.
         if "OBJECT" not in header:

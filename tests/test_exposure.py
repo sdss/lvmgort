@@ -87,13 +87,22 @@ class TestExposure:
         await exposure.expose(1, header=header)
         assert lvm.exposures[0]["header"]["OBJECT"] == expected
 
-    @bug("expose() modifies the header that it receives, and reuses the object name")
     async def test_header_not_modified(self, exposure: Exposure) -> None:
-        """With ``specs.expose(count=2, header=header)`` the hooks also accumulate."""
-
         header: dict[str, Any] = {"A": 1}
         await exposure.expose(1, header=header, object="Name")
         assert header == {"A": 1}
+
+    async def test_object_not_reused(
+        self, gort_client: Gort, lvm: SimulatedLVM
+    ) -> None:
+        """The same header can be used in exposures of different objects."""
+
+        header: dict[str, Any] = {"A": 1}
+        for name in ["M42", "M43"]:
+            await gort_client.specs.expose(1, header=header, object=name)
+
+        objects = [exp["header"]["OBJECT"] for exp in lvm.exposures]
+        assert objects == ["M42"] * 3 + ["M43"] * 3
 
     async def test_devices(self, gort_client: Gort, lvm: SimulatedLVM) -> None:
         """Only exposes some of the spectrographs."""

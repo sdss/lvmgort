@@ -855,16 +855,23 @@ class GortObserver:
             # needs to be changed to not return the same tile twice. We are also
             # scheduling the registration before the exposure ends because the AS
             # endpoint that register the observation can take up to 5 seconds and I
-            # want to avoid waiting.
-            registration_task = asyncio.create_task(
-                self.register_exposure(
-                    exposure,
-                    nexp=nexp,
-                    tile_id=tile_id,
-                    dither_position=dither_position,
-                    delay=exposure_time - 5.0,
-                )
+            # want to avoid waiting. The delay counts from the start of the exposure.
+            registration_tasks: list[asyncio.Task] = []
+            register = partial(
+                self.register_exposure,
+                exposure,
+                nexp=nexp,
+                tile_id=tile_id,
+                dither_position=dither_position,
+                delay=max(exposure_time - 5.0, 0.0),
             )
+
+            async def schedule_registration(
+                register=register, tasks=registration_tasks
+            ):
+                tasks.append(asyncio.create_task(register()))
+
+            exposure.hooks["exposure-starts"].append(schedule_registration)
 
             with self.register_overhead(f"expose:integration-{nexp}"):
                 try:
@@ -873,11 +880,13 @@ class GortObserver:
                         show_progress=show_progress,
                         async_readout=True,
                     )
-                except Exception:
-                    await cancel_task(registration_task)
+                except (Exception, asyncio.CancelledError):
+                    # Do not register an exposure that failed or was interrupted.
+                    for registration_task in registration_tasks:
+                        await cancel_task(registration_task)
                     raise
                 else:
-                    await registration_task
+                    await asyncio.gather(*registration_tasks)
 
             if nexp == count and not keep_guiding:
                 with self.register_overhead(f"expose:stop-guiders-{nexp}"):
@@ -974,7 +983,9 @@ class GortObserver:
         standards: list[int] = []
         if self.standards:
             for stdn, std_data in self.standards.standards.items():
-                if std_data.observed == 1:
+                # The last standard is still being observed at this point, so it has
+                # been acquired but it is not marked as observed until the readout.
+                if std_data.observed or std_data.acquired:
                     pk = self.tile.spec_coords[stdn - 1].pk
                     if pk is not None:
                         standards.append(pk)

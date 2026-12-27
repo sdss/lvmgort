@@ -539,7 +539,7 @@ class TestExposure:
 
         payload = api.payloads("PUT /register_observation")[0]
         assert payload.pop("jd") == pytest.approx(exposures[0].start_time.jd)
-        assert payload.pop("standards") == [100, 101]
+        assert payload.pop("standards") == [100, 101, 102]
         assert payload == {
             "tile_id": 1234,
             "exposure_no": 100,
@@ -551,7 +551,6 @@ class TestExposure:
         start = exposures[0].start_time.unix - clock.start  # ty: ignore[unsupported-operator]
         assert times[0] - start == pytest.approx(895, abs=1)
 
-    @bug("the last standard is never registered, since it is still being observed")
     async def test_register_standards(
         self, observer: GortObserver, tile: Tile, api: SimulatedAPI, lvm: SimulatedLVM
     ) -> None:
@@ -559,6 +558,21 @@ class TestExposure:
         payload = api.payloads("PUT /register_observation")[0]
         assert lvm.exposures[0]["header"]["STD3ACQ"]
         assert payload["standards"] == [100, 101, 102]
+
+    async def test_register_standard_not_acquired(
+        self, observer: GortObserver, tile: Tile, api: SimulatedAPI, lvm: SimulatedLVM
+    ) -> None:
+        """Only the standards that were acquired are registered."""
+
+        await observer.observe_tile(tile, run_cleanup=False, exposure_time=60)
+        payload = api.payloads("PUT /register_observation")[0]
+        header = lvm.exposures[0]["header"]
+
+        acquired = [header[f"STD{ii}ACQ"] for ii in [1, 2, 3]]
+        assert not all(acquired)
+        assert payload["standards"] == [
+            pk for pk, acq in zip([100, 101, 102], acquired, strict=True) if acq
+        ]
 
     async def test_register_fails(
         self,
@@ -574,9 +588,51 @@ class TestExposure:
         assert success
         assert "Failed registering exposure: failed registering observation" in logs
 
-    @bug("exposures of five seconds or less fail, since they are registered too soon")
-    async def test_short(self, observer: GortObserver, tile: Tile) -> None:
-        await observer.observe_tile(tile, run_cleanup=False, exposure_time=5)
+    @pytest.mark.parametrize("exposure_time", [1, 5])
+    async def test_short(
+        self,
+        observer: GortObserver,
+        tile: Tile,
+        api: SimulatedAPI,
+        exposure_time: float,
+    ) -> None:
+        """They are registered when the exposure starts."""
+
+        success, exposures = await observer.observe_tile(
+            tile, run_cleanup=False, exposure_time=exposure_time
+        )
+        assert success
+
+        payload = api.payloads("PUT /register_observation")[0]
+        assert payload["exposure_time"] == exposure_time
+        assert payload["jd"] == pytest.approx(exposures[0].start_time.jd)
+        assert payload["standards"] == [100]
+
+    async def test_cancelled_is_not_registered(
+        self, observer: GortObserver, tile: Tile, api: SimulatedAPI, clock: Clock
+    ) -> None:
+        """An exposure that is interrupted is not registered later."""
+
+        task = asyncio.create_task(observer.observe_tile(tile, run_cleanup=False))
+        while observer._current_exposure is None:
+            await clock.advance(5)
+        await clock.advance(100)
+        task.cancel()
+        await task
+
+        await clock.advance(1000)
+        assert api.payloads("PUT /register_observation") == []
+
+    async def test_register_several(
+        self, observer: GortObserver, tile: Tile, api: SimulatedAPI
+    ) -> None:
+        """Each exposure is registered once."""
+
+        await observer.observe_tile(
+            tile, run_cleanup=False, exposure_time=10, n_exposures=2
+        )
+        payloads = api.payloads("PUT /register_observation")
+        assert [payload["exposure_no"] for payload in payloads] == [100, 101]
 
     async def test_fails(
         self,

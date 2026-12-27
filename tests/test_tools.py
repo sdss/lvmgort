@@ -215,9 +215,8 @@ class TestDatabase:
         with pytest.raises(ValueError, match="No matching"):
             tools.mark_exposure_bad(1234, 5)
 
-    @bug("the pk of the dither is compared with the pk of the completion status")
     def test_mark_exposure_bad_pk(self, database: SimulatedDatabase) -> None:
-        """Not used at the moment. It assumes that there is a ``dither_pk`` column."""
+        """The completion status of other dithers does not change."""
 
         database.insert("lvmopsdb.dither", (1, 1234, 0))
         database.insert("lvmopsdb.completion_status", (1, 7, True), (7, 1, True))
