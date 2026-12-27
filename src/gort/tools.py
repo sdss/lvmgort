@@ -369,7 +369,9 @@ def get_ccd_frame_path(
     if recursive:
         globp = f"**/{globp}"
 
-    files = [str(path) for path in base_path.glob(globp)]
+    # The glob also matches other frames that end in the same digits.
+    regex = re.compile(rf"(^|\D)0*{frame_id}\.fits\.")
+    files = [str(path) for path in base_path.glob(globp) if regex.search(path.name)]
 
     if cameras is None:
         return files
@@ -502,9 +504,10 @@ async def redis_client_async() -> AsyncGenerator[aioredis.Redis, None]:
     redis_config = config["services"]["redis"]
     client = aioredis.from_url(redis_config["url"], decode_responses=True)
 
-    yield client
-
-    await client.aclose()
+    try:
+        yield client
+    finally:
+        await client.aclose()
 
 
 @contextmanager
@@ -514,9 +517,10 @@ def redis_client_sync() -> Generator[redis.Redis, None]:
     redis_config = config["services"]["redis"]
     client = redis.from_url(redis_config["url"], decode_responses=True)
 
-    yield client
-
-    client.close()
+    try:
+        yield client
+    finally:
+        client.close()
 
 
 async def run_in_executor(fn, *args, catch_warnings=False, executor="thread", **kwargs):
@@ -781,8 +785,7 @@ async def get_lvmapi_route(
 ):
     """Gets an ``lvmapi`` route."""
 
-    params = params or {}
-    params.update(kwargs)
+    params = {**(params or {}), **kwargs}
 
     host, port = config["services"]["lvmapi"].values()
 
@@ -1071,14 +1074,16 @@ async def overwatcher_is_enabled(client: AMQPClient | None = None):
         client = await AMQPClient().start()
         close_client = True
 
-    if not (await overwatcher_is_running(client)):
-        return False
+    try:
+        if not (await overwatcher_is_running(client)):
+            return False
 
-    overwatcher_actor_name = config["overwatcher"]["actor"]["name"]
-    status = await client.send_command(overwatcher_actor_name, "status")
-
-    if close_client:
-        await client.stop()
+        overwatcher_actor_name = config["overwatcher"]["actor"]["name"]
+        status = await client.send_command(overwatcher_actor_name, "status")
+    finally:
+        # Do not stop a client that we have not created.
+        if close_client:
+            await client.stop()
 
     if status.status.did_succeed:
         return status.replies.get("status")["enabled"]
@@ -1128,9 +1133,10 @@ async def get_gort_client(override_overwatcher: bool | None = None):
         verbosity="debug",
     ).init()
 
-    yield gort
-
-    await gort.stop()
+    try:
+        yield gort
+    finally:
+        await gort.stop()
 
 
 NightLogCategories = Literal["weather", "issues", "other", "observers", "overwatcher"]

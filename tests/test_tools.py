@@ -150,12 +150,12 @@ class TestAPI:
         api.set("GET /api/route", True)
         assert await tools.get_lvmapi_route("/route")
 
-    @bug("get_lvmapi_route() modifies the parameters that it receives")
     async def test_params_not_modified(self, api: SimulatedAPI) -> None:
         api.set("GET /route", True)
         params = {"a": 1}
         await tools.get_lvmapi_route("/route", params, b=2)
         assert params == {"a": 1}
+        assert api.params("GET /route") == [{"a": "1", "b": "2"}]
 
     async def test_task(self, api: SimulatedAPI, clock: Clock) -> None:
         api.tasks("GET /macros/task", "result")
@@ -258,7 +258,6 @@ class TestRedis:
             assert redis_db.n_open == 1
         assert redis_db.n_open == 0
 
-    @bug("the Redis connections are not closed if there is an error")
     async def test_closed_on_error(self, redis_db: SimulatedRedis) -> None:
         with pytest.raises(ValueError), tools.redis_client_sync():
             raise ValueError
@@ -290,9 +289,13 @@ class TestFiles:
             "sdR-s-b1-00000101.fits.gz"
         ]
 
-    @bug("the frame number also matches other numbers that end in the same digits")
     def test_frames_suffix(self, frames: str) -> None:
         assert tools.get_ccd_frame_path(1, spectro_path=frames) == []
+
+        path = pathlib.Path(frames) / "61055" / "sdR-s-b1-00010101.fits.gz"
+        path.write_text("b1")
+        assert len(tools.get_ccd_frame_path(101, spectro_path=frames)) == 2
+        assert tools.get_ccd_frame_path(10101, spectro_path=frames) == [str(path)]
 
     def test_md5sum(self, frames: str) -> None:
         path = pathlib.Path(frames) / "61054"
@@ -441,10 +444,24 @@ class TestOverwatcher:
         with pytest.raises(GortError, match="cannot determine if the Overwatcher"):
             await tools.overwatcher_is_enabled()
 
-    @bug("the temporary client is not stopped if the Overwatcher is not running")
     async def test_client_stopped(self, lvm: SimulatedLVM) -> None:
         assert not await tools.overwatcher_is_enabled()
         assert lvm.clients == []
+
+    async def test_client_not_stopped(
+        self, gort_client: Gort, lvm: SimulatedLVM, sent: SentCommands
+    ) -> None:
+        """The client passed by the user is never stopped."""
+
+        assert not await tools.overwatcher_is_enabled(gort_client)
+        assert gort_client.connected
+
+        lvm.overwatcher_status = {"enabled": True}
+        assert await tools.overwatcher_is_enabled(gort_client)
+        sent.fail("lvm.overwatcher status")
+        with pytest.raises(GortError):
+            await tools.overwatcher_is_enabled(gort_client)
+        assert gort_client.connected
 
     async def test_decorator(self, lvm: SimulatedLVM) -> None:
         @tools.check_overwatcher_not_running
@@ -477,7 +494,6 @@ class TestClient:
         async with tools.get_gort_client() as gort:
             assert gort.connected
 
-    @bug("the client is not stopped if there is an error")
     async def test_error(self, lvm: SimulatedLVM) -> None:
         with pytest.raises(ValueError):
             async with tools.get_gort_client():
