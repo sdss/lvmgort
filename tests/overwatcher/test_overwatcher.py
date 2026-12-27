@@ -212,6 +212,33 @@ class TestMainTask:
         assert "OPEN" in lvm.dome
         assert not running.state.enabled
 
+    @pytest.mark.parametrize("alert", ["rain", "wind_alert"])
+    @pytest.mark.parametrize("enabled", [True, False])
+    async def test_engineering_mode(
+        self,
+        running: Overwatcher,
+        dome_open: None,
+        api: SimulatedAPI,
+        lvm: SimulatedLVM,
+        clock: Clock,
+        alert: str,
+        enabled: bool,
+    ) -> None:
+        """The dome is closed in unsafe conditions even in engineering mode."""
+
+        await running.gort.enclosure.status()
+        running.state.enabled = enabled
+
+        api.alerts["engineering_override"] = True
+        await clock.advance(120)
+        assert "OPEN" in lvm.dome
+
+        # The safety module would take at least five minutes.
+        api.alerts[alert] = True
+        await clock.advance(240)
+        assert not running.state.safe
+        assert "CLOSED" in lvm.dome
+
     @pytest.mark.parametrize("alert,level", [(None, "WARNING"), ("rain", "CRITICAL")])
     async def test_dome_locked(
         self,
@@ -281,6 +308,19 @@ class TestMainTask:
 
         await clock.advance(1200)
         assert "OPEN" in lvm.dome
+
+    async def test_schedule_shutdown(self, ready: Overwatcher) -> None:
+        """A pending shutdown that closes the dome is not overridden."""
+
+        ready.schedule_shutdown(close_dome=False)
+        assert ready.state.shutdown_pending
+        assert not ready.state.shutdown_close_dome
+
+        ready.schedule_shutdown()
+        assert ready.state.shutdown_close_dome
+
+        ready.schedule_shutdown(close_dome=False)
+        assert ready.state.shutdown_close_dome
 
     async def test_shutdown_pending(
         self, running: Overwatcher, dome_open: None, lvm: SimulatedLVM, clock: Clock

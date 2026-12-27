@@ -429,12 +429,12 @@ class ObserverOverwatcher(OverwatcherModule):
 
                     n_tile_positions += 1
 
+                    if not result and not self.is_cancelling:
+                        raise GortError("The observation ended with error state.")
+
                     # Clear counts of errors that are reset
                     # when a tile is successfully observed.
                     await self.overwatcher.troubleshooter.reset()
-
-                    if not result and not self.is_cancelling:
-                        raise GortError("The observation ended with error state.")
 
                     if result and len(exps) > 0:
                         exp = exps[0]
@@ -502,7 +502,7 @@ class ObserverOverwatcher(OverwatcherModule):
             # Do not set shutdown_pending until here to prevent the
             # main overwatcher task cancelling the last exposure and
             # various recursion problems.
-            self.overwatcher.state.shutdown_pending = True
+            self.overwatcher.schedule_shutdown()
 
     async def should_focus(self, force: bool = False, is_error: bool = False) -> bool:
         """Determines whether we should perform a focus sweep."""
@@ -605,6 +605,10 @@ class ObserverOverwatcher(OverwatcherModule):
                     f"Critical error while checking AG cameras: {decap(err)}",
                     level="error",
                 )
+
+                # Shut down. Otherwise the loop would start again and keep trying
+                # to recover the cameras.
+                await self.overwatcher.troubleshooter.handle_critical(err)
                 return False
 
         return True

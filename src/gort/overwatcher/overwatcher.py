@@ -54,6 +54,7 @@ class OverwatcherState:
     dry_run: bool = False
 
     shutdown_pending: bool = False
+    shutdown_close_dome: bool = True
 
 
 class OverwatcherTask(OverwatcherBaseTask):
@@ -117,8 +118,13 @@ class OverwatcherMainTask(OverwatcherTask):
                 # they can block for a good while until the dome is open/closed.
 
                 if ow.state.shutdown_pending:
+                    # The shutdown may allow leaving the dome open, but only if the
+                    # conditions are safe.
+                    close_dome = ow.state.shutdown_close_dome or (
+                        not ow.state.safe and not alerts_bits & ActiveAlert.NO_CLOSE
+                    )
                     await ow.shutdown(
-                        close_dome=True,
+                        close_dome=close_dome,
                         retry=True,
                         park=True,
                         disable_overwatcher=True,
@@ -223,7 +229,7 @@ class OverwatcherMainTask(OverwatcherTask):
         # one of the list that always forces the dome to close.
         close_dome = ow.state.enabled or bool(alerts_status & ActiveAlert.ALWAYS_CLOSE)
 
-        # If we have a no-close alert (e-stops or local mode), we don't close the dome.
+        # If we have a no-close alert (e-stops or door), we don't close the dome.
         if bool(alerts_status & ActiveAlert.NO_CLOSE):
             close_dome = False
 
@@ -504,6 +510,27 @@ class Overwatcher(NotifierMixIn):
             if focus:
                 await self.gort.guiders.focus()
 
+    def schedule_shutdown(self, close_dome: bool = True):
+        """Schedules a shutdown, which will be run by the main task.
+
+        This must be used instead of `.shutdown` from inside the observing loop, since
+        the shutdown cancels the loop and it would cancel itself.
+
+        Parameters
+        ----------
+        close_dome
+            Whether to always close the dome. If :obj:`False`, the dome is closed only
+            if the conditions are unsafe when the shutdown runs.
+
+        """
+
+        # If there is already a shutdown pending that closes the dome, respect that.
+        if self.state.shutdown_pending:
+            close_dome = close_dome or self.state.shutdown_close_dome
+
+        self.state.shutdown_close_dome = close_dome
+        self.state.shutdown_pending = True
+
     @timeout(300)
     async def shutdown(
         self,
@@ -557,6 +584,7 @@ class Overwatcher(NotifierMixIn):
 
         # Acknowledge any pending shutdown.
         self.state.shutdown_pending = False
+        self.state.shutdown_close_dome = True
 
         # Check if we have already safe and shut down, and if so, return.
         if not force and await self.is_shutdown():

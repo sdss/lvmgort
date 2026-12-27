@@ -91,13 +91,10 @@ class CleanupRecipe(TroubleshooterRecipe):
             n_errors = error_model.tracking_data["count"]
 
         if n_errors > 3:
-            await self.notify(
+            raise TroubleshooterCriticalError(
                 "Multiple errors have occurred that the "
-                "troubleshooter has been unable to address. "
-                "Shutting down the overwatcher (leaving the dome open).",
-                level="error",
+                "troubleshooter has been unable to address."
             )
-            await self.overwatcher.shutdown("Unhandled errors", close_dome=False)
 
         await self.overwatcher.gort.cleanup(
             readout=False,
@@ -254,6 +251,9 @@ class AcquisitionFailedRecipe(TroubleshooterRecipe):
         try:
             if await self._handle_disconnected_cameras():
                 return True
+        except TroubleshooterCriticalError:
+            # The cameras cannot be recovered, so we cannot continue observing.
+            raise
         except Exception as err:
             await self.notify(
                 f"Error handling disconnected cameras: {decap(err)}",
