@@ -19,6 +19,7 @@ from gort.exceptions import GortError
 from gort.overwatcher import Overwatcher
 
 from ..markers import bug
+from ..simulation import SimulatedLoop
 
 
 if TYPE_CHECKING:
@@ -639,6 +640,50 @@ class TestShutdown:
 
         await ready.shutdown()
         assert notifications == ["INFO The Overwatcher has been disabled."]
+
+
+def test_shutdown_camera_exposing(
+    dome_open: None, lvm: SimulatedLVM, sent: SentCommands, clock: Clock
+) -> None:
+    """A camera that is exposing does not delay closing the dome.
+
+    Cancelling the observations while acquiring is converted to ``KeyboardInterrupt``,
+    so this test uses its own event loop.
+
+    """
+
+    closed: list[float] = []
+
+    async def shutdown() -> None:
+        client = Gort(log_file_path=False, use_rich_output=False)
+        overwatcher = Overwatcher(await client.init())
+        await overwatcher.ephemeris.update_ephemeris()
+
+        observer = overwatcher.observer
+        observer.mjd_focus = True
+        observer.observe_loop = asyncio.create_task(observer.observe_loop_task())
+
+        while client.observer.get_running_stage() != "acquire":
+            await asyncio.sleep(1)
+        await asyncio.sleep(5)
+
+        lvm.ag_cameras["sci"]["east"] = "exposing"
+        sent.clear()
+        sent.on("lvmecp dome close", lambda: closed.append(clock.elapsed))
+
+        t0 = clock.elapsed
+        await overwatcher.shutdown()
+
+        assert "CLOSED" in lvm.dome
+        # Parking the telescopes takes 10 seconds.
+        assert closed[0] - t0 < 12
+        assert sent.matching("agcam reconnect") == []
+
+    loop = SimulatedLoop()
+    try:
+        loop.run_until_complete(shutdown())
+    finally:
+        loop.close()
 
 
 async def test_startup(

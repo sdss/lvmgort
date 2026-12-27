@@ -62,8 +62,71 @@ class AG(GortDevice):
 
         return True
 
+    async def wait_until_idle(self, timeout: float | None = None) -> bool:
+        """Waits until none of the cameras is exposing.
+
+        Stopping the guider does not stop the exposure that is in progress, which
+        continues until it has been read.
+
+        Parameters
+        ----------
+        timeout
+            The maximum time to wait, in seconds. Defaults to the ``ags.idle_timeout``
+            configuration value.
+
+        Returns
+        -------
+        idle
+            :obj:`True` if the cameras are idle. :obj:`False` if they are still not
+            idle after the timeout, or if the actor fails to report their status, in
+            which case it does not wait.
+
+        """
+
+        if timeout is None:
+            timeout = float(self.gort.config["ags"]["idle_timeout"])
+
+        elapsed: float = 0.0
+        while True:
+            try:
+                replies = (await self.status()).replies
+            except Exception as err:
+                self.write_to_log(
+                    f"Cannot check if the {self.name} cameras are idle: {err}",
+                    "warning",
+                )
+                return False
+
+            # Cameras that are disconnected may not report their state.
+            states = [reply.get("status", {}).get("camera_state") for reply in replies]
+            if all(state in ("idle", None) for state in states):
+                return True
+
+            if elapsed >= timeout:
+                self.write_to_log(
+                    f"Timed out waiting for the {self.name} cameras to be idle.",
+                    "warning",
+                )
+                return False
+
+            if elapsed == 0:
+                self.write_to_log(
+                    f"Waiting for the {self.name} cameras to be idle.",
+                    "info",
+                )
+
+            await asyncio.sleep(1)
+            elapsed += 1
+
     async def reconnect(self):
-        """Reconnect the AG cameras."""
+        """Reconnect the AG cameras.
+
+        If the cameras are exposing, waits until they are idle, since a camera that is
+        reconnected during an exposure can become locked and reject new connections.
+
+        """
+
+        await self.wait_until_idle()
 
         self.write_to_log("Reconnecting AG cameras.")
 

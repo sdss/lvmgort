@@ -668,6 +668,7 @@ class Gort(GortClient):
         readout: bool = True,
         turn_lamps_off: bool = True,
         home_telescopes: bool = False,
+        reconnect_ags: bool = True,
     ):
         """Executes the :obj:`shutdown <.CleanupRecipe>` sequence."""
 
@@ -676,6 +677,7 @@ class Gort(GortClient):
             readout=readout,
             turn_lamps_off=turn_lamps_off,
             home_telescopes=home_telescopes,
+            reconnect_ags=reconnect_ags,
         )
 
     async def restart_kubernetes_deployments(self, deployment: str):

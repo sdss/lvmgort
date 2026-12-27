@@ -57,7 +57,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
 
 
 #: Default options of the ``cleanup`` recipe.
-CLEANUP = {"turn_lamps_off": True, "home_telescopes": False}
+CLEANUP = {"turn_lamps_off": True, "home_telescopes": False, "reconnect_ags": True}
 
 
 @pytest.mark.parametrize(

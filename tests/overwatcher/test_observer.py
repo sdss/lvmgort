@@ -443,6 +443,27 @@ class TestStop:
         assert clock.elapsed < 200
         assert "INFO Cleanup recipe has completed." in logs
 
+    async def test_immediate_cameras_exposing(
+        self,
+        observing: None,
+        ready: Overwatcher,
+        clock: Clock,
+        lvm: SimulatedLVM,
+        sent: SentCommands,
+    ) -> None:
+        """The cameras are not reconnected, and it does not wait for them."""
+
+        lvm.ag_cameras["sci"]["east"] = "exposing"
+        ready.state.enabled = False
+        sent.clear()
+
+        t0 = clock.elapsed
+        await ready.observer.stop_observing(immediate=True)
+
+        assert len(sent.matching("guider stop")) >= 4
+        assert sent.matching("agcam reconnect") == []
+        assert clock.elapsed - t0 < 10
+
     async def test_block(
         self, observing: None, ready: Overwatcher, clock: Clock
     ) -> None:
