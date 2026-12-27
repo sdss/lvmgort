@@ -341,7 +341,6 @@ class TestEStops:
         with pytest.raises(GortEnclosureError, match="failed to reset"):
             await enclosure.e_stops.reset()
 
-    @bug("if the ECP does not report the safety status, the e-stops look released")
     async def test_unknown(self, enclosure: Enclosure, sent: SentCommands) -> None:
         sent.reply("lvmecp status", {"dome_status_labels": "CLOSED"})
         with pytest.raises(GortEnclosureError, match="status of the e-stops"):

@@ -17,8 +17,6 @@ import pytest
 from gort.exceptions import GortError
 from gort.overwatcher.helpers.dome import DomeStatus
 
-from ..markers import bug
-
 
 if TYPE_CHECKING:
     from gort.overwatcher import Overwatcher
@@ -310,7 +308,6 @@ async def test_unknown_position(
 
 
 @pytest.mark.parametrize("action", ["open", "close"])
-@bug("the status includes MOVING, so it is never equal to OPENING or CLOSING")
 async def test_waits_if_already_moving(
     ready: Overwatcher, lvm: SimulatedLVM, sent: SentCommands, clock: Clock, action: str
 ) -> None:
@@ -320,26 +317,66 @@ async def test_waits_if_already_moving(
 
     await getattr(ready.dome, action)()
 
-    assert sent.matching("dome stop") == []
+    assert sent.matching("dome stop", "dome open", "dome close") == []
+    assert ("OPEN" if action == "open" else "CLOSED") in lvm.dome
 
 
 @pytest.mark.parametrize("action", ["open", "close"])
-async def test_already_moving_is_stopped(
+async def test_already_moving_does_not_finish(
     ready: Overwatcher, lvm: SimulatedLVM, sent: SentCommands, clock: Clock, action: str
 ) -> None:
-    """The dome is stopped, and the command sent again."""
+    """If the dome does not stop in time, stops it and sends the command again."""
 
     lvm.dome = DRIVE | ({"OPEN"} if action == "close" else {"CLOSED"})
+    dome_time, lvm.dome_time = lvm.dome_time, 10000
     move = asyncio.create_task(lvm.move_dome(action))
     await clock.advance(10)
 
+    def stop() -> None:
+        assert clock.elapsed >= 250
+        lvm.dome_time = dome_time
+
+    sent.on("lvmecp dome stop", stop)
     await getattr(ready.dome, action)()
 
-    assert sent.matching("dome stop", f"dome {action}") == [
+    assert sent.matching("dome stop", "dome open", "dome close") == [
         "lvmecp dome stop",
         f"lvmecp dome {action}",
     ]
-    assert move.done() and move.exception()
+    assert ("OPEN" if action == "open" else "CLOSED") in lvm.dome
+    assert move.exception()
+
+
+async def test_closing_is_interrupted(
+    ready: Overwatcher, lvm: SimulatedLVM, sent: SentCommands, clock: Clock
+) -> None:
+    """If somebody stops the dome while we wait, it is closed."""
+
+    lvm.dome = DRIVE | {"MOTOR_CLOSING", "MOVING"}
+    task = asyncio.create_task(ready.dome.close())
+    await clock.advance(10)
+    lvm.dome = DRIVE | {"OPEN"}
+    await task
+
+    assert "lvmecp dome close" in sent
+    assert "CLOSED" in lvm.dome
+
+
+async def test_old_closing_status(
+    ready: Overwatcher, lvm: SimulatedLVM, sent: SentCommands, clock: Clock
+) -> None:
+    """It does not wait if the last known status is not correct."""
+
+    lvm.dome = DRIVE | {"MOTOR_CLOSING", "MOVING"}
+    await ready.dome.status(force=True)
+    lvm.dome = DRIVE | {"OPEN"}
+
+    t0 = clock.elapsed
+    await ready.dome.close()
+
+    assert "CLOSED" in lvm.dome
+    assert sent.matching("dome stop") == []
+    assert clock.elapsed - t0 < 150
 
 
 async def test_close_while_opening(

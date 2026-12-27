@@ -127,6 +127,34 @@ class DomeHelper:
 
         return bool(status & DomeStatus.MOVING)
 
+    async def _wait_if_moving(self, direction: DomeStatus) -> DomeStatus:
+        """If the dome is moving in a direction, waits until it stops.
+
+        Always asks the actor for the status, since the last known value may be old and
+        we do not want to wait for a dome that is not moving.
+
+        Returns
+        -------
+        status
+            The status of the dome after waiting. If the dome did not stop in time it
+            still includes ``MOVING``.
+
+        """
+
+        status = await self.status(force=True)
+        if not status & direction:
+            return status
+
+        self.log.info("Dome is already moving in the requested direction. Waiting ...")
+
+        elapsed: float = 0
+        while status & direction and elapsed < 250:
+            await asyncio.sleep(2)
+            elapsed += 2
+            status = await self.status(force=True)
+
+        return status
+
     async def wait_until_idle(self, timeout: float | None = None):
         """Waits until the dome is idle."""
 
@@ -271,10 +299,10 @@ class DomeHelper:
                 self.log.debug("Dome is already open.")
                 return
 
-            if status == DomeStatus.OPENING:
-                self.log.debug("Dome is already opening. Waiting ...")
-                await self.wait_until_idle(timeout=250)
-                return
+            if status & DomeStatus.OPENING:
+                status = await self._wait_if_moving(DomeStatus.OPENING)
+                if status == DomeStatus.OPEN:
+                    return
 
             if status == DomeStatus.UNKNOWN:
                 self.log.warning("Dome is in an unknown status. Stopping and opening.")
@@ -311,9 +339,10 @@ class DomeHelper:
                 self.log.debug("Dome is already closed.")
                 return
 
-            if status == DomeStatus.CLOSING:
-                self.log.debug("Dome is already closing. Waiting ...")
-                await self.wait_until_idle(timeout=250)
+            if status & DomeStatus.CLOSING:
+                status = await self._wait_if_moving(DomeStatus.CLOSING)
+                if status == DomeStatus.CLOSED:
+                    return
 
             if status == DomeStatus.UNKNOWN:
                 self.log.warning("Dome is in an unknown status. Stopping and closing.")

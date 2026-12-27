@@ -23,6 +23,11 @@
   * Fix the event loop of the Overwatcher stopping, before closing the dome, if the observations were stopped twice during a slew, acquisition, or exposure.
   * If opening or closing the dome fails, report the original error instead of `Lock is not acquired`, and do not release the lock of other commands that are moving the dome.
   * Fix the second attempt to close the dome, or to park the telescopes, during the shutdown of the Overwatcher, which always failed.
+* [#62](https://github.com/sdss/lvmgort/pull/62):
+  * If the dome is already opening or closing, wait until it finishes instead of stopping it and sending the command again.
+  * Report an error if the ECP does not provide the status of the emergency stops, instead of assuming that they are released.
+  * Do not move the K-mirror, focuser, or fibre selector if homing a telescope fails because the enclosure is in local mode.
+  * A zero point exactly at the limit between good and poor transparency is considered poor, instead of bad, which closed the dome.
 * Fix the safety task of the Overwatcher, which stopped protecting the dome after several failures. It now never ends, closes the dome if there is no safety data for three minutes, and keeps trying to close the dome until it succeeds or the conditions are safe.
 * Keep the last known alerts if the request for the alerts times out or does not include the weather, instead of considering that it is safe. If there is no new data for three minutes (before, five) it is considered unsafe.
 * Engineering mode no longer overrides the alerts. In unsafe conditions the Overwatcher does not open the dome or observe, and closes the dome if it is open, regardless of engineering mode.
