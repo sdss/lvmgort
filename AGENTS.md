@@ -97,7 +97,7 @@ Keep changes small, correct, and consistent with the existing architecture. Pref
 
 Install all the dependency groups with `uv sync --all-groups`. Then run the smallest relevant validation for the scope of the change. Typical commands:
 
-- `uv run pytest tests/`
+- `uv run pytest tests/` (add `-n 4 --no-cov` to run them in parallel and without coverage, which is much faster)
 - `uv run ruff check .`
 - `uv run ruff format --check .`
 - `uv run ty check`
