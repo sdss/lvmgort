@@ -81,7 +81,9 @@ def read_fibermap(
         return _FIBERMAP_CACHE
 
     with open(str(path)) as fd:
-        fibermap_y = yaml.load(fd, Loader=yaml.CFullLoader)
+        # The C loader is much faster but only exists if PyYAML uses libyaml.
+        loader = getattr(yaml, "CFullLoader", yaml.FullLoader)
+        fibermap_y = yaml.load(fd, Loader=loader)
 
     schema = fibermap_y["schema"]
     cols = [it["name"] for it in schema]

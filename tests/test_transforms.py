@@ -55,12 +55,12 @@ class TestFibermap:
         with pytest.raises(FileNotFoundError, match=r"nope.yaml does not exist"):
             read_fibermap("nope.yaml")
 
-    @bug("the fibre map cannot be read if PyYAML is built without libyaml")
     def test_without_libyaml(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """This happens if there is no wheel for the platform or Python version."""
 
+        expected = read_fibermap(force_cache=True)
         monkeypatch.delattr(yaml, "CFullLoader")
-        assert len(read_fibermap()) > 0
+        assert read_fibermap(force_cache=True).equals(expected)
 
 
 class TestMasterFrame:

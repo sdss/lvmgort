@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import warnings
 
-from typing import cast
+from typing import Any, ClassVar, cast
 
 import numpy
 import polars
@@ -154,7 +154,14 @@ class QuerableCoordinates(Coordinates):
     """A class of coordinates that can be retrieved from the database."""
 
     __db_table__: str = ""
+
+    # Columns, in addition to the coordinates, that identify the position. They are
+    # stored as attributes with the same name.
+    __db_columns__: ClassVar[list[str]] = []
+
+    # Cached coordinates and columns of the positions in the database.
     targets: SkyCoord | None = None
+    targets_data: ClassVar[list[dict[str, Any]]] = []
 
     @classmethod
     def from_science_coordinates(
@@ -178,15 +185,19 @@ class QuerableCoordinates(Coordinates):
 
         """
 
-        with get_db_connection() as connection, warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            targets = polars.read_database(
-                f"SELECT ra,dec from {cls.__db_table__};",
-                connection,
-            )
-
         # Cache query.
         if cls.targets is None:
+            columns = ",".join(["ra", "dec", *cls.__db_columns__])
+
+            with get_db_connection() as connection, warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                targets = polars.read_database(
+                    f"SELECT {columns} from {cls.__db_table__};",
+                    connection,
+                    infer_schema_length=None,
+                )
+
+            cls.targets_data = targets.select(cls.__db_columns__).to_dicts()
             cls.targets = SkyCoord(
                 ra=targets["ra"].to_list(),
                 dec=targets["dec"].to_list(),
@@ -195,11 +206,13 @@ class QuerableCoordinates(Coordinates):
 
         assert cls.targets is not None
         skycoords = cls.targets.copy()
+        indices = numpy.arange(len(skycoords))
 
         # Exclude regions too close to the exlcuded ones.
         for ex_coords in exclude_coordinates or []:
             ex_skycoords = SkyCoord(ra=ex_coords[0], dec=ex_coords[1], unit="deg")
-            skycoords = skycoords[skycoords.separation(ex_skycoords).deg > 1]
+            valid = skycoords.separation(ex_skycoords).deg > 1
+            skycoords, indices = skycoords[valid], indices[valid]
 
         # Exclude targets that are too low.
         if exclude_invisible:
@@ -207,15 +220,21 @@ class QuerableCoordinates(Coordinates):
 
             skycoords.obstime = Time.now()
             altaz_skycoords = skycoords.transform_to("altaz")
-            skycoords = skycoords[altaz_skycoords.alt.deg > 30]
+            valid = altaz_skycoords.alt.deg > 30
+            skycoords, indices = skycoords[valid], indices[valid]
 
         if len(skycoords) == 0:
             raise TileError("No sky coordinates found.")
 
         seps = skycoords.separation(sci_coords.skycoord)
-        skycoord_min = skycoords[seps.argmin()]
+        closest = seps.argmin()
+        skycoord_min = skycoords[closest]
 
-        return cls(skycoord_min.ra.deg, skycoord_min.dec.deg)
+        coords = cls(skycoord_min.ra.deg, skycoord_min.dec.deg)
+        for column, value in cls.targets_data[indices[closest]].items():
+            setattr(coords, column, value)
+
+        return coords
 
     def verify_and_replace(self, exclude_coordinates: list[CoordTuple] | None = None):
         """Verifies that the coordinates are visible and if not, replaces them.
@@ -236,6 +255,10 @@ class QuerableCoordinates(Coordinates):
                 exclude_coordinates=exclude_coordinates or [],
             )
             super().__init__(valid_skycoords.ra, valid_skycoords.dec)
+
+            # These are now the ones of the new position.
+            for column in self.__db_columns__:
+                setattr(self, column, getattr(valid_skycoords, column))
 
 
 class ScienceCoordinates(Coordinates):
@@ -293,6 +316,7 @@ class SkyCoordinates(QuerableCoordinates):
     """
 
     __db_table__ = "lvmopsdb.sky"
+    __db_columns__: ClassVar[list[str]] = ["pk", "name"]
 
     def __init__(self, *args, name: str | None = None, **kwargs):
         self.name = name
@@ -310,6 +334,7 @@ class StandardCoordinates(QuerableCoordinates):
     """
 
     __db_table__ = "lvmopsdb.standard"
+    __db_columns__: ClassVar[list[str]] = ["pk", "source_id"]
 
     def __init__(
         self,
@@ -498,7 +523,7 @@ class Tile(dict[str, Coordinates | list[Coordinates] | None]):
             autocompleted from the closest available regions.
         spec_coords
             A list of coordinates to observe with the spectrophotometric telescope.
-            If :obj:`None`, selects the 12 closest standard stars.
+            If :obj:`None`, selects up to 12 of the closest standard stars.
         kwargs
             Arguments to be passed to the initialiser.
 
@@ -524,7 +549,7 @@ class Tile(dict[str, Coordinates | list[Coordinates] | None]):
         if spec_coords is None:
             assert calibrators is not None
             spec_coords = []
-            for ii in range(12):
+            for ii in range(min(12, len(calibrators["standard_pos"]))):
                 coords = StandardCoordinates(
                     *calibrators["standard_pos"][ii],
                     source_id=calibrators["standard_ids"][ii],
@@ -568,6 +593,9 @@ class Tile(dict[str, Coordinates | list[Coordinates] | None]):
             Arguments to be passed to the initialiser.
 
         """
+
+        # Only defined if the scheduler selects the tile.
+        tile_id_data: dict[str, Any] = {}
 
         if tile_id is None and ra is None and dec is None:
             try:
