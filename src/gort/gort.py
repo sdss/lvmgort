@@ -336,13 +336,14 @@ class GortClient(AMQPClient):
         verbosity: str | int | None = None,
         log: SDSSLogger | None = None,
     ):
-        """Sets the level of verbosity to ``debug``, ``info``, or ``warning``.
+        """Sets the level of verbosity of the console.
 
         Parameters
         ----------
         verbosity
-            The level of verbosity. Can be a string level name, an integer, or
-            :obj:`None`, in which case the default verbosity will be used.
+            The level of verbosity. Can be a string level name (``debug``, ``info``,
+            ``warning``, ``error``, or ``critical``), an integer, or :obj:`None`,
+            in which case the default verbosity will be used.
         log
             The logger to set the verbosity for. If :obj:`None`, the internal
             logger will be used.
@@ -358,7 +359,7 @@ class GortClient(AMQPClient):
         assert isinstance(verbosity, str)
 
         verbosity = verbosity.lower()
-        if verbosity not in ["debug", "info", "warning"]:
+        if verbosity not in ["debug", "info", "warning", "error", "critical"]:
             raise ValueError("Invalid verbosity value.")
 
         level_mapping = logging.getLevelNamesMapping()
@@ -608,9 +609,6 @@ class Gort(GortClient):
                     )
                     await self.execute_recipe("cleanup")
                     raise
-
-            else:
-                n_completed += 1
 
     async def run_script(self, script: str):
         """Runs a script."""

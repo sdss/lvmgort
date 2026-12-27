@@ -456,8 +456,8 @@ class Exposure(asyncio.Future["Exposure"]):
                     continue
 
                 self.specs.write_to_log(
-                    f"Expected {n_files_expected} files but found {n_files_found}."
-                    "warning"
+                    f"Expected {n_files_expected} files but found {n_files_found}.",
+                    "warning",
                 )
 
         for file in files:

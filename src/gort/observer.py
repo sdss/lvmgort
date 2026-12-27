@@ -1089,17 +1089,20 @@ class GortObserver:
 
     @contextmanager
     def register_overhead(self, name: str):
-        """Measures and registers and overhead."""
+        """Measures and registers an overhead, even if the stage fails."""
 
         t0 = time()
 
-        yield
-
-        self.overheads[name] = {
-            "dither_position": self.tile.sci_coords.dither_position,
-            "t0": t0,
-            "elapsed": time() - t0,
-        }
+        try:
+            yield
+        finally:
+            # Do not use self.tile, which would hide the original error if not set.
+            if self._tile is not None:
+                self.overheads[name] = {
+                    "dither_position": self._tile.sci_coords.dither_position,
+                    "t0": t0,
+                    "elapsed": time() - t0,
+                }
 
     def _get_mask_positions(self, pattern: str):
         """Returns mask positions sorted by motor steps."""

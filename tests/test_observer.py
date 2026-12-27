@@ -21,7 +21,6 @@ from gort.exposure import Exposure
 from gort.observer import GortObserver, Standards
 from gort.tile import Tile
 
-from .markers import bug
 from .services import SimulatedDatabase, SimulatedEvents
 from .simulation import (
     TELESCOPES,
@@ -495,14 +494,31 @@ class TestAcquisition:
         assert observer.guide_task is not None and not observer.guide_task.done()
         await observer.finish_observation()
 
-    @bug("the overheads of the stages that fail are not recorded")
     async def test_overheads(
-        self, observer: GortObserver, tile: Tile, sent: SentCommands
+        self,
+        observer: GortObserver,
+        tile: Tile,
+        sent: SentCommands,
+        database: SimulatedDatabase,
     ) -> None:
+        """The overheads are recorded even if the stage fails."""
+
         sent.fail("lvm.sci.pwi goto")
         with pytest.raises(GortError):
             await observer.observe_tile(tile, run_cleanup=False)
         assert "slew:slew" in observer.overheads
+        stages = [row["stage"] for row in database.rows("gortdb.overhead")]
+        assert "slew:slew" in stages
+
+    def test_overheads_no_tile(self, observer: GortObserver) -> None:
+        """The original error is raised if the tile is not set."""
+
+        with (
+            pytest.raises(ValueError, match="It failed"),
+            observer.register_overhead("test"),
+        ):
+            raise ValueError("It failed")
+        assert observer.overheads == {}
 
 
 class TestExposure:

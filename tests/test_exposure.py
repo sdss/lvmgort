@@ -20,7 +20,6 @@ from gort.enums import Event
 from gort.exceptions import GortSpecError
 from gort.exposure import Exposure
 
-from .markers import bug
 from .services import SimulatedDatabase, SimulatedEvents
 from .simulation import Clock, SentCommands, SimulatedLVM
 
@@ -322,7 +321,6 @@ class TestFiles:
         assert len(await exposure.verify_files()) == 8
         assert clock.elapsed - t0 == pytest.approx(6)
 
-    @bug("the message when there are missing files is not a warning")
     async def test_missing_message(
         self, exposure: Exposure, files: list[pathlib.Path], logs: LogRecorder
     ) -> None:

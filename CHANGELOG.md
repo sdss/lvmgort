@@ -73,6 +73,11 @@
   * Notify error events with an unknown error code, as uncategorised errors.
   * Fix `transparency status`, which reported an error if the data was stale.
   * Fix the name of the transparency module, and reset `next_exposure_completes` when an observation ends.
+* [#74](https://github.com/sdss/lvmgort/pull/74):
+  * `Gort.observe()` now observes the number of positions in `n_tile_positions`. Before, each tile was counted as an additional position.
+  * Record the overheads of the stages that fail or are cancelled.
+  * Accept the verbosity levels `error` and `critical`, which are options of `gort overwatcher`.
+  * Fix the message about missing spectrograph files, which was not logged as a warning.
 * Fix the safety task of the Overwatcher, which stopped protecting the dome after several failures. It now never ends, closes the dome if there is no safety data for three minutes, and keeps trying to close the dome until it succeeds or the conditions are safe.
 * Keep the last known alerts if the request for the alerts times out or does not include the weather, instead of considering that it is safe. If there is no new data for three minutes (before, five) it is considered unsafe.
 * Engineering mode no longer overrides the alerts. In unsafe conditions the Overwatcher does not open the dome or observe, and closes the dome if it is open, regardless of engineering mode.
