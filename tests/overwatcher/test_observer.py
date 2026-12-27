@@ -386,17 +386,28 @@ class TestLoop:
         clock: Clock,
         notifications: Notifications,
     ) -> None:
-        """If the cameras cannot be recovered it stops observing."""
+        """If the cameras cannot be recovered it stops observing and shuts down."""
 
         api.tasks("GET /macros/power_cycle_ag_cameras")
         pings.add("10.8.38.111")
-        ready.state.enabled = False
         await clock.advance(1200)
 
         assert len(tiles) == 1
         assert not ready.observer.is_observing
+        assert not ready.state.enabled
+        assert ready.state.shutdown_pending
+        assert not ready.state.shutdown_close_dome
+        assert notifications.matching("CRITICAL Shutting down due to critical error")
         assert notifications.matching("ERROR Critical error while checking AG cameras")
         assert notifications.matching("pre-observe checks failed.")
+
+        # It does not start again nor keep power cycling the cameras.
+        n_power_cycles = api.requests.count("GET /macros/power_cycle_ag_cameras")
+        await clock.advance(3600)
+        assert not ready.observer.is_observing
+        assert (
+            api.requests.count("GET /macros/power_cycle_ag_cameras") == n_power_cycles
+        )
 
     async def test_errored_specs(
         self,

@@ -21,7 +21,7 @@
 * Engineering mode no longer overrides the alerts. In unsafe conditions the Overwatcher does not open the dome or observe, and closes the dome if it is open, regardless of engineering mode.
 * Fix the shutdown after a critical error in the troubleshooter, which was interrupted before parking the telescopes. The dome is now closed if the conditions are unsafe, and otherwise remains open.
 * The troubleshooter now counts the errors that repeat without a successful observation in between. It homes the telescopes the second time that an unhandled error happens, and disables the Overwatcher after three acquisition failures or four errors of other types.
-* Disable the Overwatcher if the AG cameras cannot be recovered after an acquisition failure, instead of disabling the tile and continuing.
+* Disable the Overwatcher if the AG cameras cannot be recovered after an acquisition failure or before an exposure, instead of disabling the tile and continuing, or starting the observing loop again.
 * Fixed a bug that prevented sending the field PA to the guiders during acquisition.
 * Fixed a bug that would rerun a finished coroutine during shutdown.
 

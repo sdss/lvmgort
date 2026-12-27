@@ -602,6 +602,10 @@ class ObserverOverwatcher(OverwatcherModule):
                     f"Critical error while checking AG cameras: {decap(err)}",
                     level="error",
                 )
+
+                # Shut down. Otherwise the loop would start again and keep trying
+                # to recover the cameras.
+                await self.overwatcher.troubleshooter.handle_critical(err)
                 return False
 
         return True

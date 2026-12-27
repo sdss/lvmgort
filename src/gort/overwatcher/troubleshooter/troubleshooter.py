@@ -189,26 +189,7 @@ class Troubleshooter:
             return True
 
         except TroubleshooterCriticalError as err:
-            await self.notify(
-                "Shutting down due to critical error while "
-                f"troubleshooting: {decap(err, add_period=True)} "
-                + (
-                    "The dome will be closed."
-                    if err.close_dome
-                    else "The dome will be closed only if the conditions are unsafe."
-                ),
-                level="critical",
-            )
-
-            # We are usually inside the observing loop, so we cannot call shutdown()
-            # here. Disable the Overwatcher now so that the loop does not restart, and
-            # let the main task run the shutdown.
-            self.overwatcher.schedule_shutdown(close_dome=err.close_dome)
-            self.overwatcher.observer.cancel()
-
-            if self.overwatcher.state.enabled:
-                self.overwatcher.state.enabled = False
-                await self.notify("The Overwatcher has been disabled.")
+            await self.handle_critical(err)
 
         finally:
             # Do not reset the error counts here. That is done by the observing loop
@@ -216,6 +197,34 @@ class Troubleshooter:
             self._event.set()
 
         return False
+
+    async def handle_critical(self, err: TroubleshooterCriticalError):
+        """Disables the Overwatcher and schedules a shutdown after a critical error.
+
+        The dome is closed if the error requires it or if the conditions are unsafe.
+
+        """
+
+        await self.notify(
+            "Shutting down due to critical error while "
+            f"troubleshooting: {decap(err, add_period=True)} "
+            + (
+                "The dome will be closed."
+                if err.close_dome
+                else "The dome will be closed only if the conditions are unsafe."
+            ),
+            level="critical",
+        )
+
+        # We are usually inside the observing loop, so we cannot call shutdown()
+        # here. Disable the Overwatcher now so that the loop does not restart, and
+        # let the main task run the shutdown.
+        self.overwatcher.schedule_shutdown(close_dome=err.close_dome)
+        self.overwatcher.observer.cancel()
+
+        if self.overwatcher.state.enabled:
+            self.overwatcher.state.enabled = False
+            await self.notify("The Overwatcher has been disabled.")
 
     async def run_cleanup(self):
         """Runs the cleanup recipe."""
