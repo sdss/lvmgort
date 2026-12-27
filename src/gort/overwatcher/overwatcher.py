@@ -747,13 +747,21 @@ class Overwatcher(NotifierMixIn):
         return bool(self.health.troubleshooting)
 
     async def cancel(self):
-        """Cancels the overwatcher tasks."""
+        """Cancels the overwatcher tasks.
 
-        for module in OverwatcherModule.instances:
+        This stops the observations and the monitoring of the conditions, but it does
+        not close the dome. Call `.shutdown` first if the dome may be open.
+
+        """
+
+        for module in list(OverwatcherModule.instances):
             self.gort.log.debug(f"Cancelling overwatcher module {module.name!r}")
-            await module.cancel()
+            await module.stop()
 
         for task in self.tasks:
             await task.cancel()
+
+        for daily_task in self.daily_tasks.values():
+            await daily_task.cancel()
 
         self.state.running = False

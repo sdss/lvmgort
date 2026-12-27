@@ -8,13 +8,15 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from gort.overwatcher.calibrations import CalibrationState
+from gort.overwatcher.helpers.tasks import PostObservingTask
 
-from ..markers import bug
 from .test_calibrations import calibration
 
 
@@ -267,13 +269,23 @@ class TestRecovery:
     async def recover(
         self, ready: Overwatcher, set_night: Callable[..., Any]
     ) -> Callable[..., Any]:
-        async def _recover(state=None, **kwargs):
+        async def _recover(state=None, wait=True, names=("test",), **kwargs):
             schedule = ready.calibrations.schedule
-            schedule.update_schedule([calibration(**kwargs)], reset=True)
-            schedule.calibrations[0].state = state or CalibrationState.WAITING
+            cals = [calibration(name, **kwargs) for name in names]
+            schedule.update_schedule(cals, reset=True)
+            for cal in schedule.calibrations:
+                cal.state = state or CalibrationState.WAITING
 
             await set_night(8.3)
-            await ready.daily_tasks["post_observing"].run()
+
+            task = ready.daily_tasks["post_observing"]
+            assert isinstance(task, PostObservingTask)
+            await task.run()
+            assert task._recovery_task is not None
+            if wait:
+                await task._recovery_task
+
+            return schedule.calibrations
 
         return _recover
 
@@ -292,6 +304,7 @@ class TestRecovery:
         [
             {"allow_post_observing_recovery": False},
             {"dome": "open"},
+            {"disabled": True},
             {"state": CalibrationState.DONE},
         ],
     )
@@ -304,7 +317,6 @@ class TestRecovery:
         await recover(**kwargs)
         assert len(actions) == 1
 
-    @bug("the position of the dome, a boolean, is compared with 'closed'")
     async def test_dome_closed(
         self, recover: Callable[..., Any], actions: list[tuple[Any, dict[str, Any]]]
     ) -> None:
@@ -313,16 +325,212 @@ class TestRecovery:
         await recover(dome="closed")
         assert len(actions) == 2
 
-    @bug("run_calibration() skips the calibrations that have finished")
     async def test_failed(
         self, recover: Callable[..., Any], actions: list[tuple[Any, dict[str, Any]]]
     ) -> None:
         await recover(state=CalibrationState.FAILED)
         assert len(actions) == 2
 
-    @bug("only the monitor task sets the state to done, so it is never recovered")
     async def test_notification(
         self, recover: Callable[..., Any], notifications: Notifications
     ) -> None:
         await recover()
         assert "INFO Calibration test recovered." in notifications
+
+    @pytest.mark.parametrize("dome", ["open", "closed"])
+    async def test_dome_open(
+        self,
+        ready: Overwatcher,
+        recover: Callable[..., Any],
+        dome_open: None,
+        sent: SentCommands,
+        actions: list[tuple[Any, dict[str, Any]]],
+        dome: str,
+    ) -> None:
+        """If the dome cannot be closed the calibrations are not recovered."""
+
+        sent.fail("lvmecp dome close")
+        await recover(dome=dome)
+        assert len(actions) == 1
+
+    async def test_calibrations_not_allowed(
+        self,
+        ready: Overwatcher,
+        recover: Callable[..., Any],
+        actions: list[tuple[Any, dict[str, Any]]],
+    ) -> None:
+        ready.state.allow_calibrations = False
+        await recover()
+        assert len(actions) == 1
+
+    @pytest.mark.parametrize(
+        "state", [CalibrationState.WAITING, CalibrationState.FAILED]
+    )
+    async def test_too_late(
+        self,
+        ready: Overwatcher,
+        recover: Callable[..., Any],
+        actions: list[tuple[Any, dict[str, Any]]],
+        redis_db: SimulatedRedis,
+        state: CalibrationState,
+    ) -> None:
+        """The maximum start time, in the evening, does not apply."""
+
+        cals = await recover(state=state, max_start_time=3600)
+
+        assert len(actions) == 2
+        assert cals[0].state == CalibrationState.DONE
+        sjd = ready.calibrations.schedule.sjd
+        data = redis_db.data[f"overwatcher:calibrations:{sjd}"]
+        assert data["test"]["state"] == "done"
+
+    async def test_recipe_fails(
+        self,
+        ready: Overwatcher,
+        recover: Callable[..., Any],
+        monkeypatch: pytest.MonkeyPatch,
+        notifications: Notifications,
+        sent: SentCommands,
+    ) -> None:
+        """An error does not prevent recovering the others and cleaning up."""
+
+        recipes = []
+
+        async def execute_recipe(recipe, **kwargs):
+            recipes.append(recipe)
+            if len(recipes) == 2:
+                raise ValueError("Bad lamp.")
+
+        monkeypatch.setattr(ready.gort, "execute_recipe", execute_recipe)
+        sent.clear()
+        cals = await recover(names=("a", "b"))
+
+        assert [cal.state for cal in cals] == [
+            CalibrationState.FAILED,
+            CalibrationState.DONE,
+        ]
+        assert "INFO Error recovering calibration a: bad lamp." in notifications
+        assert "INFO Calibration b recovered." in notifications
+        assert sent.matching("pwi")
+
+    async def test_cannot_run(
+        self,
+        ready: Overwatcher,
+        recover: Callable[..., Any],
+        monkeypatch: pytest.MonkeyPatch,
+        notifications: Notifications,
+    ) -> None:
+        """The monitor does not retry a calibration that cannot be recovered."""
+
+        async def run_calibration(calibration, recovery):
+            await calibration.record_state(CalibrationState.RETRYING)
+
+        monkeypatch.setattr(ready.calibrations, "run_calibration", run_calibration)
+        cals = await recover()
+
+        assert cals[0].state == CalibrationState.FAILED
+        assert "INFO Failed to recover calibration test." in notifications
+
+    async def test_another_running(
+        self,
+        ready: Overwatcher,
+        recover: Callable[..., Any],
+        actions: list[tuple[Any, dict[str, Any]]],
+        notifications: Notifications,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr(ready.calibrations, "is_calibrating", lambda: True)
+        await recover()
+
+        assert len(actions) == 1
+        assert "nother calibration is running" in "".join(notifications)
+
+    async def test_cleanup_fails(
+        self,
+        ready: Overwatcher,
+        recover: Callable[..., Any],
+        monkeypatch: pytest.MonkeyPatch,
+        notifications: Notifications,
+    ) -> None:
+        async def park():
+            raise ValueError("It failed.")
+
+        monkeypatch.setattr(ready.gort.telescopes, "park", park)
+        await recover()
+
+        assert notifications.matching("ERROR Error cleaning up after post-observing")
+
+    @pytest.fixture()
+    def slow_recipe(
+        self, ready: Overwatcher, monkeypatch: pytest.MonkeyPatch
+    ) -> list[str]:
+        """Calibrations that take 15 minutes, like the real ones."""
+
+        recipes = []
+
+        async def execute_recipe(recipe, **kwargs):
+            recipes.append(recipe)
+            if recipe == "test_recipe":
+                await asyncio.sleep(900)
+
+        monkeypatch.setattr(ready.gort, "execute_recipe", execute_recipe)
+
+        return recipes
+
+    async def test_monitor_does_not_interfere(
+        self,
+        ready: Overwatcher,
+        recover: Callable[..., Any],
+        slow_recipe: list[str],
+        clock: Clock,
+        notifications: Notifications,
+    ) -> None:
+        """The monitor is running, but each calibration is taken only once."""
+
+        cals = await recover(
+            state=CalibrationState.FAILED,
+            wait=False,
+            names=("a", "b"),
+            max_start_time=3600,
+        )
+        await ready.calibrations.run()
+        assert ready.daily_tasks["post_observing"].done
+
+        await clock.advance(2000)
+        assert slow_recipe == ["post-observing", "test_recipe", "test_recipe"]
+        assert [cal.state for cal in cals] == [CalibrationState.DONE] * 2
+        assert not notifications.matching("already running")
+
+    async def test_calibrations_are_cancelled(
+        self,
+        ready: Overwatcher,
+        recover: Callable[..., Any],
+        slow_recipe: list[str],
+        clock: Clock,
+    ) -> None:
+        """If the calibrations are cancelled the others are not recovered."""
+
+        cals = await recover(wait=False, names=("a", "b"))
+        await clock.advance(60)
+        assert ready.calibrations.is_calibrating()
+
+        await ready.calibrations.cancel()
+        await clock.advance(60)
+
+        assert slow_recipe == ["post-observing", "test_recipe"]
+        assert cals[0].state == CalibrationState.CANCELLED
+        assert cals[1].state == CalibrationState.WAITING
+
+    async def test_cancel(
+        self,
+        ready: Overwatcher,
+        recover: Callable[..., Any],
+        slow_recipe: list[str],
+        clock: Clock,
+    ) -> None:
+        cals = await recover(wait=False)
+        await clock.advance(60)
+        await ready.daily_tasks["post_observing"].cancel()
+
+        assert cals[0].state == CalibrationState.CANCELLED
+        assert not ready.calibrations.is_task_running()

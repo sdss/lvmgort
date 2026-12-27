@@ -218,7 +218,17 @@ class OverwatcherModule:
         return self
 
     async def cancel(self):
-        """Stops the overwatcher module."""
+        """Stops the overwatcher module.
+
+        Some modules override this method to cancel what they are doing without
+        stopping the tasks. Use `.stop` to always stop the module.
+
+        """
+
+        await self.stop()
+
+    async def stop(self):
+        """Stops the tasks of the overwatcher module."""
 
         for ov_task in self.tasks:
             await ov_task.cancel()

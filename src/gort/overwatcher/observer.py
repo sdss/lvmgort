@@ -172,6 +172,17 @@ class ObserverOverwatcher(OverwatcherModule):
             self._cancelling = True
             self.gort.observer.cancelling = True
 
+    async def stop(self):
+        """Stops the tasks of the module and the observing loop."""
+
+        # Stop the monitor first so that it does not start the loop again.
+        await super().stop()
+
+        await self.stop_observing(
+            immediate=True,
+            reason="the Overwatcher is being stopped",
+        )
+
     async def start_observing(self):
         """Starts observations."""
 

@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -742,6 +744,34 @@ class TestMonitor:
         assert ready.calibrations.is_running
         task_runner = ready.calibrations.tasks[0]._task_runner
         assert task_runner is not None and not task_runner.done()
+
+    @pytest.mark.parametrize("recorded", [True, False])
+    async def test_stop(
+        self,
+        ready: Overwatcher,
+        set_schedule: Callable[..., Any],
+        clock: Clock,
+        monkeypatch: pytest.MonkeyPatch,
+        recorded: bool,
+    ) -> None:
+        """Stopping the module also stops the monitor if it is calibrating."""
+
+        async def run_calibration(calibration):
+            if recorded:
+                await calibration.record_state(CalibrationState.RUNNING)
+            await asyncio.sleep(1000)
+
+        monkeypatch.setattr(ready.calibrations, "run_calibration", run_calibration)
+        await ready.calibrations.run()
+        cals = set_schedule(calibration())
+        await clock.advance(12)
+        assert ready.calibrations.is_task_running()
+
+        await asyncio.wait_for(ready.calibrations.stop(), 60)
+
+        assert cals[0].state == CalibrationState.CANCELLED
+        assert ready.calibrations.tasks[0]._task_runner is None
+        assert not ready.calibrations.is_running
 
     async def test_fails_to_close_dome_on_cancel(
         self,

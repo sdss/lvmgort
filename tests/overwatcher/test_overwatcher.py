@@ -18,7 +18,6 @@ from gort import Gort
 from gort.exceptions import GortError
 from gort.overwatcher import Overwatcher
 
-from ..markers import bug
 from ..simulation import SimulatedLoop
 
 
@@ -93,12 +92,27 @@ class TestInit:
 
         assert client.connected
 
-    @bug("ObserverOverwatcher.cancel() is not a coroutine, and does not stop its tasks")
     async def test_cancel(self, overwatcher: Overwatcher) -> None:
         await overwatcher.run()
         await overwatcher.cancel()
 
         assert not overwatcher.state.running
+        for module in (overwatcher.observer, overwatcher.calibrations):
+            assert not module.is_running
+            assert module.tasks[0]._task_runner is None
+
+    async def test_cancel_while_observing(
+        self, ready: Overwatcher, monkeypatch: pytest.MonkeyPatch, clock: Clock
+    ) -> None:
+        """The observing loop is also stopped, and it does not start again."""
+
+        monkeypatch.setattr(
+            ready.observer, "observe_loop", asyncio.create_task(asyncio.sleep(1000))
+        )
+        await ready.cancel()
+        await clock.advance(60)
+
+        assert not ready.observer.is_observing
 
 
 class TestMainTask:
