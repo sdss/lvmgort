@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Sequence
 
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from gort.devices.core import GortDevice, GortDeviceSet
 from gort.exceptions import ErrorCode, GortError, GortSpecError
@@ -140,7 +140,9 @@ class IEB(GortDevice):
 
             self.write_to_log(f"Performing {action!r} on {device}.", "info")
 
-            if status[f"{self.spec_name}_relays"][device] is False:
+            # If the relays are not reported, try to run the command anyway.
+            relays = status.get(f"{self.spec_name}_relays", {})
+            if relays.get(device) is False:
                 self.write_to_log(f"Device {device} is off. Powering it on.", "warning")
                 await self.power(device)
 
@@ -293,7 +295,20 @@ class Spectrograph(GortDevice):
         await self.ieb.close("shutter")
 
     async def reset(self, full: bool = False):
-        """Resets the spectrograph to a valid state."""
+        """Resets the spectrograph to a valid state.
+
+        Parameters
+        ----------
+        full
+            Also powers on the shutter and Hartmann doors, and opens the latter.
+
+        Raises
+        ------
+        GortSpecError
+            If the IEB does not report the state of the shutter, even after trying
+            to close it, or of the Hartmann doors during a full reset.
+
+        """
 
         await self.actor.commands.reset()
 
@@ -302,30 +317,63 @@ class Spectrograph(GortDevice):
         # Always try to close the shutter. If this fails, try a full reset in
         # part to give the shutter another chance but also because it could be
         # that it failed because the power to the motor controllers is off.
-        if full is False and mech_status[f"{self.name}_shutter"]["open"]:
-            self.write_to_log(f"Closing {self.name} shutter.", "warning")
+        if full is False:
             try:
-                await self.ieb.close("shutter")
+                await self._close_shutter(mech_status)
             except Exception as ee:
                 self.write_to_log(f"Failed closing the shutter: {ee}", "warning")
                 self.write_to_log("Trying a full reset.", "warning")
                 full = True
 
         if full:
-            relays = mech_status[f"{self.name}_relays"]
+            relays = mech_status.get(f"{self.name}_relays", {})
             if not all(relays.values()):
                 self.write_to_log(f"Powering on {self.name} relays.", "warning")
                 await self.ieb.power(list(relays.keys()))
                 mech_status = await self.ieb.status()
 
-            if mech_status[f"{self.name}_shutter"]["open"]:
-                self.write_to_log(f"Closing {self.name} shutter.", "warning")
-                await self.ieb.close("shutter")
+            await self._close_shutter(mech_status)
 
             for side in ["left", "right"]:
-                if not mech_status[f"{self.name}_hartmann_{side}"]["open"]:
+                is_open = self._is_open(mech_status, f"hartmann_{side}")
+                if is_open is None:
+                    raise GortSpecError(
+                        f"The IEB did not report the state of the {self.name} "
+                        f"{side} Hartmann door."
+                    )
+                if not is_open:
                     self.write_to_log(f"Opening {self.name} {side} HD.", "warning")
                     await self.ieb.open(f"hartmann_{side}")
+
+    def _is_open(self, mech_status: dict[str, Any], device: str) -> bool | None:
+        """Returns whether a device is open, or :obj:`None` if it is not known."""
+
+        return mech_status.get(f"{self.name}_{device}", {}).get("open")
+
+    async def _close_shutter(self, mech_status: dict[str, Any]):
+        """Closes the shutter if it is open, or if its state is not known."""
+
+        is_open = self._is_open(mech_status, "shutter")
+        if is_open is False:
+            return
+
+        if is_open is None:
+            self.write_to_log(
+                f"The IEB did not report the state of the {self.name} shutter.",
+                "warning",
+            )
+
+        self.write_to_log(f"Closing {self.name} shutter.", "warning")
+        await self.ieb.close("shutter")
+
+        # Do not assume that it closed if the IEB is having problems.
+        if is_open is None:
+            mech_status = await self.ieb.status()
+            is_open = self._is_open(mech_status, "shutter")
+            if is_open is not False:
+                raise GortSpecError(
+                    f"Cannot confirm that the {self.name} shutter is closed."
+                )
 
     async def expose(self, **kwargs):
         """Exposes the spectrograph."""

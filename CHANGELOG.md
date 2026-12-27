@@ -60,6 +60,10 @@
   * If a twilight flat fails, repeat the same fibre once before moving to the next one. The fibres that fail are not counted as observed.
   * Use PA=0 for the calibrations with automatic position angle if the connection to Redis cannot be created.
   * Fix the log message after sending the night log email, which always said that it had already been sent.
+* [#71](https://github.com/sdss/lvmgort/pull/71):
+  * `Telescope.park()`, `TelescopeSet.park()`, and `TelescopeSet.goto()` now move the telescopes in local mode if called with `force=True`, as documented. Telescopes that are not homed still fail, since they cannot be homed in local mode.
+  * Fix `Telescope.offset()` with only one of the axes.
+  * If the IEB does not report the state of the shutter, `Spectrograph.reset()` now tries to close it, and reports an error if it cannot confirm that it is closed.
 * Fix the safety task of the Overwatcher, which stopped protecting the dome after several failures. It now never ends, closes the dome if there is no safety data for three minutes, and keeps trying to close the dome until it succeeds or the conditions are safe.
 * Keep the last known alerts if the request for the alerts times out or does not include the weather, instead of considering that it is safe. If there is no new data for three minutes (before, five) it is considered unsafe.
 * Engineering mode no longer overrides the alerts. In unsafe conditions the Overwatcher does not open the dome or observe, and closes the dome if it is open, regardless of engineering mode.
