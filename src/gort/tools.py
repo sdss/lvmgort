@@ -679,31 +679,40 @@ def handle_signals(
 
     This function is meant to decorate coroutines. If a signal matching ``signals``
     is received, the callback is run and the coroutine (which is executed as a task)
-    is cancelled if ``cancel=True``.
+    is cancelled if ``cancel=True``, which raises a :obj:`KeyboardInterrupt`.
+
+    If the coroutine is cancelled for any other reason the
+    :obj:`~asyncio.CancelledError` is propagated. It must not be converted to
+    :obj:`KeyboardInterrupt` because, if that is not handled, it stops the event loop.
 
     """
-
-    def _handle_signal(task: asyncio.Task):
-        if cancel:
-            task.cancel()
-
-        if callback:
-            asyncio.get_running_loop().call_soon(callback)
 
     def _outter_wrapper(coro_func):
         @functools.wraps(coro_func)
         async def _inner_wrapper(*args, **kwargs):
             task = asyncio.create_task(coro_func(*args, **kwargs))
+            interrupted: bool = False
 
-            handler = partial(_handle_signal, task)
+            def _handle_signal():
+                nonlocal interrupted
+
+                if cancel:
+                    interrupted = True
+                    task.cancel()
+
+                if callback:
+                    asyncio.get_running_loop().call_soon(callback)
+
             for sgn in signals:
-                asyncio.get_running_loop().add_signal_handler(sgn, handler)
+                asyncio.get_running_loop().add_signal_handler(sgn, _handle_signal)
 
             try:
                 try:
                     return await task
                 except asyncio.CancelledError:
-                    raise KeyboardInterrupt()
+                    if interrupted:
+                        raise KeyboardInterrupt()
+                    raise
             finally:
                 for sgn in signals:
                     asyncio.get_running_loop().remove_signal_handler(sgn)

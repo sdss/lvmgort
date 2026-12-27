@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import enum
-from collections.abc import Coroutine
 
 from typing import TYPE_CHECKING
 
@@ -224,24 +223,23 @@ class DomeHelper:
         else:
             self.log.info(f"Dome is now {('open' if open else 'closed')}.")
 
-    async def _run_or_disable(self, coro: Coroutine):
-        """Runs a coroutine or disables the overwatcher if it fails."""
+    async def _disable(self, error: Exception):
+        """Disables the overwatcher and locks the dome after failing to move it.
+
+        This must be called after releasing the move lock, since the shutdown can take
+        some time.
+
+        """
+
+        await self.overwatcher.notify(
+            "The dome has failed to open/close. Disabling the Overwatcher "
+            "to prevent further attempts. Please check the dome immediately, "
+            "it may be partially or fully open.",
+            level="critical",
+            error=error,
+        )
 
         try:
-            await coro
-        except Exception as err:
-            await self.overwatcher.notify(
-                "The dome has failed to open/close. Disabling the Overwatcher "
-                "to prevent further attempts. Please check the dome immediately, "
-                "it may be partially or fully open.",
-                level="critical",
-                error=err,
-            )
-
-            # Release the lock here.
-            if self._move_lock.locked():
-                self._move_lock.release()
-
             await self.overwatcher.shutdown(
                 "Dome failed to open/close. Disabling the overwatcher "
                 "and locking the dome. No further attempts will be made to "
@@ -249,9 +247,11 @@ class DomeHelper:
                 disable_overwatcher=True,
                 close_dome=False,
             )
-            self.locked = True
+        except Exception as err:
+            # Do not hide the original error.
+            self.log.error(f"Shutdown failed after a dome error: {err}", exc_info=err)
 
-            raise
+        self.locked = True
 
     async def open(self, park: bool = True):
         """Opens the dome.
@@ -262,6 +262,8 @@ class DomeHelper:
             Whether to park the telescopes before opening the dome.
 
         """
+
+        error: Exception | None = None
 
         async with self._move_lock:
             status = await self.status()
@@ -279,7 +281,14 @@ class DomeHelper:
                 await self.stop()
                 status = await self.status()
 
-            await self._run_or_disable(self._move(status, open=True, park=park))
+            try:
+                await self._move(status, open=True, park=park)
+            except Exception as err:
+                error = err
+
+        if error is not None:
+            await self._disable(error)
+            raise error
 
     async def close(self, park: bool = True, retry: bool = True):
         """Closes the dome.
@@ -293,6 +302,8 @@ class DomeHelper:
             attempt fails.
 
         """
+
+        error: Exception | None = None
 
         async with self._move_lock:
             status = await self.status()
@@ -309,14 +320,19 @@ class DomeHelper:
                 await self.stop()
                 status = await self.status()
 
-            await self._run_or_disable(
-                self._move(
+            try:
+                await self._move(
                     status,
                     open=False,
                     park=park,
                     retry_on_close=retry,
                 )
-            )
+            except Exception as err:
+                error = err
+
+        if error is not None:
+            await self._disable(error)
+            raise error
 
     async def stop(self):
         """Stops the dome."""

@@ -576,8 +576,6 @@ class Overwatcher(NotifierMixIn):
 
         calibrating = self.calibrations.is_calibrating()
 
-        retrier = Retrier(max_attempts=2, delay=5)
-
         if disable_overwatcher and self.state.enabled:
             self.state.enabled = False
             await self.notify("The Overwatcher has been disabled.")
@@ -664,10 +662,7 @@ class Overwatcher(NotifierMixIn):
                 return
             else:
                 try:
-                    await retrier(asyncio.wait_for)(
-                        self.dome.close(retry=retry, park=park),
-                        timeout=360,
-                    )
+                    await self._close_dome_with_retry(retry=retry, park=park)
                 except Exception as err:
                     # Check if the dome is closed to determine
                     # the level of the notification.
@@ -686,10 +681,8 @@ class Overwatcher(NotifierMixIn):
         # Step 4: park and disable the telescopes.
         if park and not local_mode:
             try:
-                await retrier(asyncio.wait_for)(
-                    self.gort.telescopes.park(disable=True),
-                    timeout=120,
-                )
+                retrier = Retrier(max_attempts=2, delay=5, timeout=120)
+                await retrier(self.gort.telescopes.park)(disable=True)
             except Exception as err:
                 await self.notify(
                     f"Error parking the telescopes during shutdown: {decap(err)}",
@@ -714,6 +707,24 @@ class Overwatcher(NotifierMixIn):
                 await self.gort.cleanup(readout=False)
 
         await self.notify("Shutdown complete.", level="info")
+
+    async def _close_dome_with_retry(self, retry: bool, park: bool):
+        """Closes the dome during a shutdown, trying again if it fails.
+
+        `.DomeHelper.close` already tries twice to move the dome and, if that fails,
+        locks it. In that case we do not try again.
+
+        """
+
+        try:
+            await asyncio.wait_for(self.dome.close(retry=retry, park=park), 360)
+        except Exception as err:
+            if self.dome.locked:
+                raise
+
+            self.log.warning(f"Failed to close the dome. Trying again: {decap(err)}")
+            await asyncio.sleep(5)
+            await asyncio.wait_for(self.dome.close(retry=retry, park=park), 360)
 
     @timeout(60)
     async def is_shutdown(self):
