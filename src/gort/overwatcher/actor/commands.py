@@ -341,8 +341,8 @@ async def transparency_status(command: OverwatcherCommand):
             transparency={
                 "telescope": "sci",
                 "mean_zp": None,
-                "quality": "unknown",
-                "trend": "unknown",
+                "quality": "UNKNOWN",
+                "trend": "UNKNOWN",
             }
         )
 

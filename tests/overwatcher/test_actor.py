@@ -26,8 +26,6 @@ from gort.overwatcher.calibrations import CalibrationState
 from gort.overwatcher.transparency import TransparencyQuality
 from gort.tile import Tile
 
-from ..markers import bug
-
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -331,13 +329,13 @@ class TestObserver:
 
 
 class TestTransparency:
-    @bug("'unknown' is lower case, which the schema rejects, so an error is reported")
     async def test_stale(self, run: Callable[..., Any]) -> None:
         succeeded, keywords = await run("transparency status")
 
         assert succeeded
         assert "Transparency data is stale." in keywords.values()
-        assert keywords["transparency"]["quality"] == "unknown"
+        assert keywords["transparency"]["quality"] == "UNKNOWN"
+        assert keywords["transparency"]["trend"] == "UNKNOWN"
 
     async def test_status(
         self, run: Callable[..., Any], ready: Overwatcher, clock: Clock

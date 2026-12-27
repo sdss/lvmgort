@@ -68,6 +68,11 @@
   * `check_camera()` and `check_cameras()` now ignore the AG cameras in `ags.offline_cameras`, and include the telescope in the names of the cameras if the status fails.
   * `Enclosure.restart()` now returns whether it succeeded.
   * Retrieve the version of the telescope actors.
+* [#73](https://github.com/sdss/lvmgort/pull/73):
+  * The Overwatcher no longer tries to recover the AG cameras in `ags.offline_cameras`, which are considered not working when deciding whether to observe and where to guide. It shuts down if it is not possible to observe without them. `list_alive_cameras()` does not include them.
+  * Notify error events with an unknown error code, as uncategorised errors.
+  * Fix `transparency status`, which reported an error if the data was stale.
+  * Fix the name of the transparency module, and reset `next_exposure_completes` when an observation ends.
 * Fix the safety task of the Overwatcher, which stopped protecting the dome after several failures. It now never ends, closes the dome if there is no safety data for three minutes, and keeps trying to close the dome until it succeeds or the conditions are safe.
 * Keep the last known alerts if the request for the alerts times out or does not include the weather, instead of considering that it is safe. If there is no new data for three minutes (before, five) it is considered unsafe.
 * Engineering mode no longer overrides the alerts. In unsafe conditions the Overwatcher does not open the dome or observe, and closes the dome if it is open, regardless of engineering mode.
