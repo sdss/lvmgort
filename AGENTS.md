@@ -29,7 +29,10 @@ Keep changes small, correct, and consistent with the existing architecture. Pref
   - `helpers/` — Dome, actor health, notifications, and daily tasks.
   - `troubleshooter/` — Handles errors while observing with a list of recovery recipes.
 - `src/gort/etc/` — Configuration file (`lvmgort.yml`), default calibration schedule (`calibrations.yaml`), and the JSON schema of the actor keywords (`actor_schema.json`).
-- `tests/` — `pytest` tests. `tests/conftest.py` defines a fixture with a mocked Overwatcher actor.
+- `tests/` — `pytest` tests, with the same structure as the package. They run the real code of `gort` against a simulated observatory.
+  - `simulation.py` — The simulated actors (`SimulatedLVM`), LVM API and scheduler (`SimulatedAPI`), and time (`SimulatedLoop`, `Clock`). Waiting takes no real time. `services.py` simulates Redis, the database, and the events.
+  - `conftest.py` — The fixtures that connect `gort` to the simulation and that block any access to the network. `overwatcher/conftest.py` defines the ones for the Overwatcher.
+  - `markers.py` — `bug("reason")` marks a test that describes the correct behaviour but that fails due to a known bug. List them with `uv run pytest tests/ -rx`.
 - `scripts/` — Standalone operational scripts (not part of the package).
 - `typings/` — Minimal stubs for `astropy`. `ty` does not use them.
 - `docs/sphinx/` — Sphinx documentation.
@@ -49,6 +52,9 @@ Keep changes small, correct, and consistent with the existing architecture. Pref
 - Add or update tests for any bug fix or feature change that affects runtime behaviour. Tests must not require RabbitMQ, a database, Redis, or any hardware.
 - New and changed code should aim for full test coverage. The current coverage is low, so this is not a blocking requirement, but it should not decrease.
 - Keep tests fast and independent of each other. Mock long waits.
+- When fixing a bug that has a test marked with `bug()`, remove the mark. The mark is strict, so the test fails if the bug is fixed and the mark remains. The other tests describe the current behaviour: if a change breaks one, decide whether the change in behaviour is intended, and call it out.
+- The tests follow the same formatting, linting, and type checking rules as the package, locally and in CI. Do not exclude `tests/` from `ruff` or `ty`.
+- Annotate the tests, including the fixtures and their use as arguments. This is less strict than for the code in `src/`, where annotations are expected: skip them if they do not make the test clearer or safer.
 - Match the surrounding style and naming conventions of the file being edited.
 - New Python files start with the same header as the existing files, followed by `from __future__ import annotations`.
 - `gort` requires Python 3.12 or newer, and is tested up to Python 3.15.

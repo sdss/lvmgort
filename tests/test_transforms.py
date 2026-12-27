@@ -1,0 +1,263 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+#
+# @Author: José Sánchez-Gallego (gallegoj@uw.edu)
+# @Date: 2026-12-26
+# @Filename: test_transforms.py
+# @License: BSD 3-clause (http://www.opensource.org/licenses/BSD-3-Clause)
+
+from __future__ import annotations
+
+import astropy.coordinates
+import astropy.time
+import numpy
+import pytest
+import yaml
+
+from gort import config
+from gort.transforms import (
+    HomTrans,
+    Mirror,
+    Siderostat,
+    calculate_field_angle,
+    calculate_position_angle,
+    fibre_slew_coordinates,
+    fibre_to_master_frame,
+    offset_to_master_frame_pixel,
+    radec_sexagesimal_to_decimal,
+    read_fibermap,
+    wrap_pa_hex,
+    xy_to_radec_offset,
+)
+
+from .markers import bug
+
+
+OBSTIME = "2026-01-15T03:00:00"
+FIELD_ANGLES = [-73.0200, -78.6634, -67.7399]
+
+
+class TestFibermap:
+    def test_read(self) -> None:
+        fibermap = read_fibermap()
+
+        assert "P1-1" in fibermap["fibername"]
+        assert set(fibermap["telescope"]) <= {"sci", "spec", "skye", "skyw"}
+        assert set(fibermap["targettype"]) <= {"standard", "science", "sky"}
+
+    def test_cache(self) -> None:
+        fibermap = read_fibermap()
+
+        assert read_fibermap() is fibermap
+        assert read_fibermap(force_cache=True) is not fibermap
+
+    def test_missing(self) -> None:
+        with pytest.raises(FileNotFoundError, match=r"nope.yaml does not exist"):
+            read_fibermap("nope.yaml")
+
+    @bug("the fibre map cannot be read if PyYAML is built without libyaml")
+    def test_without_libyaml(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """This happens if there is no wheel for the platform or Python version."""
+
+        monkeypatch.delattr(yaml, "CFullLoader")
+        assert len(read_fibermap()) > 0
+
+
+class TestMasterFrame:
+    @pytest.mark.parametrize(
+        "offset,pixel",
+        [
+            ({"xmm": 0, "ymm": 0}, (2500, 1000)),
+            ({"xmm": 0.9, "ymm": 0.9}, (2600, 1100)),
+            ({"ra": 0, "dec": 0}, (2500, 1000)),
+            # One pixel per arcsec. RA increases with x and Dec decreases with z.
+            ({"ra": 10, "dec": 20}, (2510, 980)),
+        ],
+    )
+    def test_offset(self, offset: dict[str, float], pixel: tuple[float, float]) -> None:
+        assert offset_to_master_frame_pixel(**offset) == pixel
+
+    @pytest.mark.parametrize(
+        "offset,error",
+        [
+            ({}, "Not enough inputs"),
+            ({"ra": 1}, "Not enough inputs"),
+            ({"xmm": 1, "ymm": 1, "ra": 1}, "cannot be set along"),
+            ({"ra": 1, "dec": 1, "xmm": 1}, "cannot be set along"),
+            ({"ra": 2501, "dec": 0}, "out of bounds"),
+            ({"ra": 0, "dec": -1001}, "out of bounds"),
+        ],
+    )
+    def test_invalid(self, offset: dict[str, float], error: str) -> None:
+        with pytest.raises(ValueError, match=error):
+            offset_to_master_frame_pixel(**offset)
+
+    def test_xy_to_radec(self) -> None:
+        assert xy_to_radec_offset(0.9, 0.9) == pytest.approx((100, -100))
+
+    @pytest.mark.parametrize("fibre", ["P1-1", "P1-4", "P1-7", "P2-2", "P2-5"])
+    def test_fibre(self, fibre: str) -> None:
+        """The pixels are similar to the ones measured, in the configuration."""
+
+        named_pixels = config["guiders"]["devices"]["spec"]["named_pixels"]
+        assert fibre_to_master_frame(fibre) == pytest.approx(named_pixels[fibre], abs=3)
+
+    def test_invalid_fibre(self) -> None:
+        with pytest.raises(NameError, match="P9-1 not found"):
+            fibre_to_master_frame("P9-1")
+
+
+class TestSlewCoordinates:
+    def test_derotated(self) -> None:
+        """P1-1 is at (1.429, 5.115) mm, or (158.8, -568.3) arcsec."""
+
+        ra, dec = fibre_slew_coordinates(100, -60, "P1-1")
+
+        assert (ra - 100) * 3600 * 0.5 == pytest.approx(158.8, abs=0.1)
+        assert (dec + 60) * 3600 == pytest.approx(-568.3, abs=0.1)
+
+    def test_rotated(self) -> None:
+        """The offset is rotated by the current field angle, and Dec is inverted."""
+
+        ra, dec = fibre_slew_coordinates(100, -30, "P1-1", derotated=False)
+        ra_off = (ra - 100) * 3600 * numpy.cos(numpy.radians(-30))
+        dec_off = (dec + 30) * 3600
+
+        angle = -numpy.radians(calculate_field_angle(100, -30))
+        x, y = 1.429e3 / 9, -5.115e3 / 9
+        assert ra_off == pytest.approx(x * numpy.cos(angle) - y * numpy.sin(angle))
+        assert dec_off == pytest.approx(-(x * numpy.sin(angle) + y * numpy.cos(angle)))
+
+    def test_invalid(self) -> None:
+        with pytest.raises(NameError, match="not found"):
+            fibre_slew_coordinates(100, -30, "P9-1")
+
+
+class TestSexagesimal:
+    @pytest.mark.parametrize(
+        "ra,dec,expected",
+        [
+            ("01:30:00", "10:30:00", (22.5, 10.5)),
+            ("01h30m00", "10d30m36", (22.5, 10.51)),
+            ("01 30 00", "-10 30 00", (22.5, -10.5)),
+        ],
+    )
+    def test_valid(self, ra: str, dec: str, expected: tuple[float, float]) -> None:
+        assert radec_sexagesimal_to_decimal(ra, dec) == pytest.approx(expected)
+
+    def test_degrees(self) -> None:
+        coords = radec_sexagesimal_to_decimal("30:30:00", "0:0:0", ra_is_hours=False)
+        assert coords == pytest.approx((30.5, 0))
+
+    @bug("the seconds of a negative declination have the wrong sign")
+    def test_negative_seconds(self) -> None:
+        _, dec = radec_sexagesimal_to_decimal("0:0:0", "-10:30:36")
+        assert dec == pytest.approx(-10.51)
+
+    @bug("declinations between -1 and 0 degrees lose the sign")
+    def test_negative_zero(self) -> None:
+        _, dec = radec_sexagesimal_to_decimal("0:0:0", "-00:30:00")
+        assert dec == pytest.approx(-0.5)
+
+    @pytest.mark.parametrize("ra,dec", [("bad", "0:0:0"), ("0:0:0", "bad")])
+    def test_invalid(self, ra: str, dec: str) -> None:
+        with pytest.raises(ValueError, match="Invalid format"):
+            radec_sexagesimal_to_decimal(ra, dec)
+
+
+class TestAngles:
+    @pytest.mark.parametrize(
+        "pa,wrapped",
+        [(0, 0), (30, 30), (31, -29), (60, 0), (89, 29), (359, -1), (-10, -10)],
+    )
+    def test_wrap_pa(self, pa: float, wrapped: float) -> None:
+        assert wrap_pa_hex(pa) == wrapped
+
+    def test_position_angle(self) -> None:
+        """On the meridian, north of the zenith it is 180 and south of it 0."""
+
+        obstime = astropy.time.Time(OBSTIME)
+        lst = obstime.sidereal_time("mean", longitude=config["site"]["lon"])
+        ra = float(lst.deg)  # ty: ignore[invalid-argument-type]
+
+        north = calculate_position_angle(ra, 20, obstime)
+        south = calculate_position_angle(ra, -70, obstime)
+        assert abs(north) == pytest.approx(180, abs=0.1)
+        assert south == pytest.approx(0, abs=0.1)
+
+    @bug("calculate_position_angle() does not accept strings, contrary to its docs")
+    def test_position_angle_string(self) -> None:
+        calculate_position_angle(100, -30, OBSTIME)
+
+    def test_field_angle(self) -> None:
+        """Values calculated with this code. Only detects changes."""
+
+        angles = [
+            calculate_field_angle(ra, dec, OBSTIME)
+            for ra, dec in [(100, -30), (60, -70), (120, 10)]
+        ]
+        assert angles == pytest.approx(FIELD_ANGLES, abs=1e-3)
+
+    def test_field_angle_time(self) -> None:
+        """By default uses the current (simulated) time."""
+
+        angle = calculate_field_angle(100, -30, OBSTIME)
+        obstime = astropy.time.Time(OBSTIME)
+        target = astropy.coordinates.SkyCoord(100, -30, unit="deg")
+
+        assert calculate_field_angle(100, -30) == pytest.approx(angle)
+        assert calculate_field_angle(100, -30, obstime) == pytest.approx(angle)
+        assert Siderostat().field_angle(target) == pytest.approx(angle)
+        assert Siderostat().field_angle(target, OBSTIME) == pytest.approx(angle)
+
+
+class TestSiderostat:
+    @pytest.mark.parametrize(
+        "kwargs,error",
+        [
+            ({"zenang": "90"}, TypeError),
+            ({"medSign": 2}, ValueError),
+            ({"medSign": 1.0}, TypeError),
+        ],
+    )
+    def test_invalid(self, kwargs: dict, error: type[Exception]) -> None:
+        with pytest.raises(error):
+            Siderostat(**kwargs)
+
+    def test_angles(self) -> None:
+        """The offsets can also be ``Angle`` instances."""
+
+        angle = astropy.coordinates.Angle("10d")
+        siderostat = Siderostat(om1_off_ang=angle, om2_off_ang=angle)
+        assert siderostat.pw_ax_off == [angle.radian, angle.radian]
+
+
+class TestMirror:
+    def test_reflection(self) -> None:
+        """A mirror in the plane z=1."""
+
+        trans = Mirror(numpy.array([0.0, 0.0, 2.0]), 1).to_hom_trans()
+        assert trans.apply(numpy.array([1.0, 2.0, 3.0])) == pytest.approx([1, 2, -1])
+
+        # Two reflections are the identity.
+        assert trans.multiply(trans).matr == pytest.approx(numpy.eye(4))
+        assert trans.multiply(trans.matr).matr == pytest.approx(numpy.eye(4))
+
+    def test_homogeneous(self) -> None:
+        trans = HomTrans([[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]])  # ty: ignore[invalid-argument-type]
+        vector = numpy.array([2.0, 2.0, 2.0, 2.0])
+        assert trans.apply(vector) == pytest.approx([2, 1, 1])
+
+    @pytest.mark.parametrize("rhs", [[1, 2, 3], numpy.zeros(2), numpy.zeros((3, 3))])
+    def test_apply_invalid(self, rhs: numpy.ndarray) -> None:
+        with pytest.raises(TypeError):
+            HomTrans(numpy.eye(4)).apply(rhs)
+
+    def test_multiply_invalid(self) -> None:
+        with pytest.raises(TypeError):
+            HomTrans(numpy.eye(4)).multiply([1])  # ty: ignore[invalid-argument-type]
+
+    @pytest.mark.parametrize("normal", [[1, 0, 0], numpy.zeros(4)])
+    def test_invalid(self, normal: numpy.ndarray) -> None:
+        with pytest.raises(TypeError):
+            Mirror(normal, 0)

@@ -1,0 +1,111 @@
+# Reduced version of lvmcore/metrology/lvm_fiducial_fibermap.yaml: all the standard fibres and a few of the rest.
+
+schema:
+  - name: fiberid
+    dtype: int
+    description: number of the fiber along the slithead
+    unit: null
+  - name: spectrographid
+    dtype: int
+    description: the spectrograph id number, either 1, 2 or 3
+    unit: null
+  - name: blockid
+    dtype: str
+    description: the ID label of the block along the slit
+    unit: null
+  - name: finblock
+    dtype: int
+    description: the fiber number within the v-groove block
+    unit: null
+  - name: targettype
+    dtype: str
+    description: the type of fiber, either science, standard or sky
+    unit: null
+  - name: ifulabel
+    dtype: str
+    description: an ID label for the telescope + sector
+    unit: null
+  - name: finifu
+    dtype: int
+    description: a running fiber number within the IFU from 1 to N
+    unit: null
+  - name: telescope
+    dtype: str
+    description: the name of the telescope; Sci, Spec, SkyE/W for science, standards,
+      or skies
+    unit: null
+  - name: xpmm
+    dtype: float
+    description: the x coordinate in mm of the fiber relative to the centroid
+    unit: mm
+  - name: ypmm
+    dtype: float
+    description: the x coordinate in mm of the fiber relative to the centroid
+    unit: mm
+  - name: ringnum
+    dtype: int
+    description: the number of the IFU ring the fiber belongs to
+    unit: null
+  - name: orig_ifulabel
+    dtype: str
+    description: the original IFU label from the Excel document. WRONG! DO NOT USE!
+    unit: null
+  - name: orig_slitlabel
+    dtype: str
+    description: the original slitblock label from the Excel document. WRONG! DO NOT USE!
+    unit: null
+  - name: finsector
+    dtype: int
+    description: the original fiber number within the IFU sector
+    unit: null
+  - name: fmap
+    dtype: str
+    description: the current fiber flow FROM:TO from the IFU position to the SLIT position.
+    unit: null
+  - name: ypix_b
+    dtype: int
+    description: the y coordinate in pixels of the fiber at column 2000 for channel b
+    unit: pix
+  - name: ypix_r
+    dtype: int
+    description: the y coordinate in pixels of the fiber at column 2000 for channel r
+    unit: pix
+  - name: ypix_z
+    dtype: int
+    description: the y coordinate in pixels of the fiber at column 2000 for channel z
+    unit: pix
+  - name: fibstatus
+    dtype: int
+    description: the status of the fiber, 0=good, 1=dead, 2=low, 3=repair, 4=short
+    unit: null
+fibers:
+  - [2, 1, B1, 2, standard, Spec1, 135, Spec, 1.429, 5.115, 19.0, P1-1, S1B1-2, 1, 'Spec1-1:S1B1-2', 3998, 4010, 4007, 0]
+  - [110, 1, B4, 2, standard, Spec2, 41, Spec, 4.858, 4.785, 24.0, P2-2, S1B4-2, 2, 'Spec2-2:S1B4-2', 3354, 3363, 3359, 0]
+  - [218, 1, B7, 2, standard, Spec1, 143, Spec, 5.144, -1.32, 19.0, P1-4, S1B7-2, 4, 'Spec1-4:S1B7-2', 2714, 2720, 2714, 0]
+  - [290, 1, B9, 2, standard, Spec2, 30, Spec, 4.858, -4.785, 24.0, P2-5, S1B9-2, 5, 'Spec2-5:S1B9-2', 2290, 2294, 2288, 0]
+  - [326, 1, B10, 2, standard, Spec2, 570, Spec, -4.858, -4.785, 24.0, P2-8, S1B10-2, 8, 'Spec2-8:S1B10-2', 2078, 2080, 2075, 0]
+  - [398, 1, B12, 2, standard, Spec1, 459, Spec, -1.429, -5.115, 19.0, P1-7, S1B12-2, 7, 'Spec1-7:S1B12-2', 1654, 1654, 1648, 0]
+  - [506, 1, B15, 2, standard, Spec2, 559, Spec, -4.858, 4.785, 24.0, P2-11, S1B15-2, 11, 'Spec2-11:S1B15-2', 1016, 1013, 1006, 0]
+  - [614, 1, B18, 2, standard, Spec1, 467, Spec, -5.144, 1.32, 19.0, P1-10, S1B18-2, 10, 'Spec1-10:S1B18-2', 373, 367, 358, 0]
+  - [650, 2, B1, 2, standard, Spec1, 1335, Spec, 5.144, 1.32, 19.0, P1-3, S3B1-2, 3, 'Spec1-3:S2B1-2', 3958, 3970, 3987, 0]
+  - [758, 2, B4, 2, standard, Spec2, 1241, Spec, 1.715, 6.6, 24.0, P2-1, S3B4-2, 1, 'Spec2-1:S2B4-2', 3313, 3322, 3338, 0]
+  - [866, 2, B7, 2, standard, Spec1, 1343, Spec, 1.429, -5.115, 19.0, P1-6, S3B7-2, 6, 'Spec1-6:S2B7-2', 2672, 2677, 2691, 0]
+  - [938, 2, B9, 2, standard, Spec2, 1230, Spec, 6.573, -1.815, 24.0, P2-4, S3B9-2, 4, 'Spec2-4:S2B9-2', 2248, 2249, 2262, 0]
+  - [974, 2, B10, 2, standard, Spec2, 1771, Spec, -1.715, -6.6, 24.0, P2-7, S3B10-2, 7, 'Spec2-7:S2B10-2', 2034, 2034, 2049, 0]
+  - [1046, 2, B12, 2, standard, Spec1, 1660, Spec, -5.144, -1.32, 19.0, P1-9, S3B12-2, 9, 'Spec1-9:S2B12-2', 1610, 1608, 1621, 0]
+  - [1154, 2, B15, 2, standard, Spec2, 1760, Spec, -6.573, 1.815, 24.0, P2-10, S3B15-2, 10, 'Spec2-10:S2B15-2', 970, 964, 977, 0]
+  - [1262, 2, B18, 2, standard, Spec1, 1668, Spec, -1.429, 5.115, 19.0, P1-12, S3B18-2, 12, 'Spec1-12:S2B18-2', 325, 316, 328, 0]
+  - [1298, 3, B1, 2, standard, Spec1, 735, Spec, 3.715, 3.795, 19.0, P1-2, S2B1-2, 2, 'Spec1-2:S3B1-2', 3957, 3924, 3933, 0]
+  - [1406, 3, B4, 2, standard, Spec2, 641, Spec, 6.573, 1.815, 24.0, P2-3, S2B4-2, 3, 'Spec2-3:S3B4-2', 3312, 3279, 3284, 0]
+  - [1514, 3, B7, 2, standard, Spec1, 743, Spec, 3.715, -3.795, 19.0, P1-5, S2B7-2, 5, 'Spec1-5:S3B7-2', 2672, 2636, 2639, 0]
+  - [1586, 3, B9, 2, standard, Spec2, 630, Spec, 1.715, -6.6, 24.0, P2-6, S2B9-2, 6, 'Spec2-6:S3B9-2', 2249, 2210, 2212, 0]
+  - [1622, 3, B10, 2, standard, Spec2, 1170, Spec, -6.573, -1.815, 24.0, P2-9, S2B10-2, 9, 'Spec2-9:S3B10-2', 2037, 1997, 1999, 0]
+  - [1694, 3, B12, 2, standard, Spec1, 1059, Spec, -3.715, -3.795, 19.0, P1-8, S2B12-2, 8, 'Spec1-8:S3B12-2', 1612, 1571, 1571, 0]
+  - [1802, 3, B15, 2, standard, Spec2, 1159, Spec, -1.715, 6.6, 24.0, P2-12, S2B15-2, 12, 'Spec2-12:S3B15-2', 973, 929, 928, 0]
+  - [1910, 3, B18, 2, standard, Spec1, 1067, Spec, -3.715, 3.795, 19.0, P1-11, S2B18-2, 11, 'Spec1-11:S3B18-2', 331, 281, 280, 0]
+  - [3, 1, B1, 3, science, Sci1, 1, Sci, 0.0, 7.92, 25.0, S1-1, S1B1-3, 1, 'Sci1-1:S1B1-3', 3993, 4004, 4001, 0]
+  - [12, 1, B1, 12, science, Sci1, 10, Sci, 2.572, 6.435, 25.0, S1-10, S1B1-12, 10, 'Sci1-10:S1B1-12', 3942, 3954, 3950, 0]
+  - [1407, 3, B4, 3, science, Sci3, 700, Sci, 3.144, -4.785, 21.0, S2-100, S2B4-3, 100, 'Sci3-100:S3B4-3', 3306, 3273, 3279, 0]
+  - [1294, 2, B18, 34, science, Sci2, 1800, Sci, -0.572, 7.59, 25.0, S3-600, S3B18-34, 600, 'Sci2-600:S2B18-34', 145, 134, 147, 0]
+  - [975, 2, B10, 3, science, Sci2, 1501, Sci, 0.0, 0.0, 1.0, S3-301, S3B10-3, 301, 'Sci2-301:S2B10-3', 2029, 2029, 2043, 0]
+  - [1, 1, B1, 1, SKY, SkyW3, 1, SkyW, 0.0, 0.0, 1.0, A3-1, S1B1-1, 1, 'SkyW3-1:S1B1-1', 4004, 4015, 4012, 0]

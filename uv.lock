@@ -1161,6 +1161,7 @@ docs = [
     { name = "sphinx-jsonschema" },
 ]
 test = [
+    { name = "jsonschema" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
@@ -1210,6 +1211,7 @@ docs = [
     { name = "sphinx-jsonschema", specifier = ">=1.16.11" },
 ]
 test = [
+    { name = "jsonschema", specifier = ">=4.0.0" },
     { name = "pytest", specifier = ">=9.0.2" },
     { name = "pytest-asyncio", specifier = ">=1.3.0" },
     { name = "pytest-cov", specifier = ">=7.0.0" },
