@@ -334,6 +334,12 @@ overwatcher:
     idle_timeout: 600
     main_task_stalled: 600
 
+  safety:
+    max_time_without_data: 180 # Seconds without safety data before closing the dome
+    close_timeout: 250 # Seconds
+    close_retry_interval: 60 # Seconds between attempts to close the dome if it fails
+    failure_notification_interval: 300 # Seconds
+
   disabled_actors: null
 
   slack:

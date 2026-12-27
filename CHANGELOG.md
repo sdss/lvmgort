@@ -16,6 +16,7 @@
   * Fix the default command of the Docker image, which now starts the Overwatcher in the foreground.
   * Fix the reference to `gort.recipes.calibrations` in the API documentation.
 * [#59](https://github.com/sdss/lvmgort/pull/59): Fix the `shutdown` recipe leaving the dome open if a telescope fails to park. If the dome fails to close, it now tries again without parking the telescopes.
+* Fix the safety task of the Overwatcher, which stopped protecting the dome after several failures. It now never ends, closes the dome if there is no safety data for three minutes, and keeps trying to close the dome until it succeeds or the conditions are safe.
 * Fixed a bug that prevented sending the field PA to the guiders during acquisition.
 * Fixed a bug that would rerun a finished coroutine during shutdown.
 
