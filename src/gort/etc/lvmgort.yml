@@ -40,6 +40,10 @@ telescopes:
     seg_min_num: 3
     stop_degs_before:
       sci: 1.5
+    home_offset: # degrees. Must match HOME_OFFSET in the lvmtan configuration
+      sci: 134.58
+      skye: 134.3838
+      skyw: 134.5934
   pointing_offsets:
     sci: [0, 0]
     skye: [0, 0]
@@ -341,6 +345,8 @@ overwatcher:
     close_timeout: 250 # Seconds
     close_retry_interval: 60 # Seconds between attempts to close the dome if it fails
     failure_notification_interval: 300 # Seconds
+
+  calibrations_file: null # Path to the calibrations schedule. If null, uses etc/calibrations.yaml
 
   disabled_actors: null
 

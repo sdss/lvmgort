@@ -19,9 +19,14 @@ import pytest
 from gort import Gort
 from gort.enums import Event
 from gort.exceptions import GortError
-from gort.recipes import recipes
+from gort.recipes import calibrations, recipes
 from gort.recipes.base import BaseRecipe
-from gort.recipes.calibrations import get_pa_position, set_pa_position
+from gort.recipes.calibrations import (
+    get_next_km_angle,
+    get_pa_position,
+    set_km_angle_done,
+    set_pa_position,
+)
 
 from .services import SimulatedEvents, SimulatedRedis
 from .simulation import Clock, SentCommands, SimulatedAPI, SimulatedLVM
@@ -614,6 +619,27 @@ class TestPositionAngle:
             set_pa_position(10)
 
 
+class TestKMirrorAngles:
+    KEY = "gort:calibrations:km_angles"
+
+    def test_next(self, redis_db: SimulatedRedis) -> None:
+        angles = [-98.8, 126.2]
+        assert get_next_km_angle(angles) == -98.8
+        set_km_angle_done(-98.8)
+        set_km_angle_done(-98.8)
+        assert redis_db.data[self.KEY] == [-98.8]
+        assert get_next_km_angle(angles) == 126.2
+        set_km_angle_done(126.2)
+        assert get_next_km_angle(angles) is None
+
+    def test_redis_down(self, redis_db: SimulatedRedis) -> None:
+        redis_db.down = True
+        with pytest.warns(UserWarning, match="Ignoring the k-mirror angles"):
+            assert get_next_km_angle([10]) is None
+        with pytest.warns(UserWarning, match="Failed setting"):
+            set_km_angle_done(10)
+
+
 class TestQuickCals:
     async def test_sequence(
         self,
@@ -828,6 +854,95 @@ class TestTwilightFlats:
         assert lvm.exposures[0]["header"]["POSCIPA"] == 60
         assert lvm.exposures[0]["header"]["POSPECPA"] is None
         assert redis_db.data["gort:calibrations:pa"] == [61055, 60]
+
+    async def test_km_angles(
+        self,
+        gort: Gort,
+        lvm: SimulatedLVM,
+        api: SimulatedAPI,
+        redis_db: SimulatedRedis,
+        sent: SentCommands,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Uses the next k-mirror angle, without changing the position angle."""
+
+        def km_angle_to_pa(km_angle: float, *_: Any, home_offset: float) -> float:
+            assert km_angle == -128.8
+            return home_offset
+
+        monkeypatch.setattr(calibrations, "km_angle_to_pa", km_angle_to_pa)
+
+        redis_db.data["gort:calibrations:pa"] = [61054, 780]
+        redis_db.data["gort:calibrations:km_angles"] = [126.2]
+        api.set_night(SUNSET - 0.5)
+        await gort.execute_recipe(
+            "twilight_flats", pa="auto", km_angles=[126.2, -128.8]
+        )
+
+        for telescope in ["sci", "skye", "skyw"]:
+            assert lvm.motors[f"lvm.{telescope}.km"]["Position"] == -128.8
+        assert sent.matching("slewStart") == []
+        header = lvm.exposures[0]["header"]
+        assert header["POSCIPA"] == 134.58
+        assert header["POSKYEPA"] == 134.3838
+        assert header["POSPECPA"] is None
+        assert redis_db.data["gort:calibrations:km_angles"] == [126.2, -128.8]
+        assert redis_db.data["gort:calibrations:pa"] == [61054, 780]
+
+    async def test_km_angles_pa_error(
+        self,
+        gort: Gort,
+        lvm: SimulatedLVM,
+        api: SimulatedAPI,
+        redis_db: SimulatedRedis,
+        logs: LogRecorder,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The flats are taken even if the position angle cannot be calculated."""
+
+        def km_angle_to_pa(*_: Any, **__: Any) -> float:
+            raise ValueError("It failed.")
+
+        monkeypatch.setattr(calibrations, "km_angle_to_pa", km_angle_to_pa)
+
+        api.set_night(SUNSET - 0.5)
+        await gort.execute_recipe("twilight_flats", km_angles=[-98.8])
+        assert lvm.exposures[0]["header"]["POSCIPA"] is None
+        assert redis_db.data["gort:calibrations:km_angles"] == [-98.8]
+        assert "Cannot calculate the position angle of sci: it failed." in logs
+
+    async def test_km_angles_done(
+        self,
+        gort: Gort,
+        lvm: SimulatedLVM,
+        api: SimulatedAPI,
+        redis_db: SimulatedRedis,
+    ) -> None:
+        """After all the angles have been observed goes back to using the PA."""
+
+        redis_db.data["gort:calibrations:pa"] = [61054, 780]
+        redis_db.data["gort:calibrations:km_angles"] = [126.2]
+        api.set_night(SUNSET - 0.5)
+        await gort.execute_recipe("twilight_flats", pa="auto", km_angles=[126.2])
+        assert lvm.exposures[0]["header"]["POSCIPA"] == 810
+        assert redis_db.data["gort:calibrations:pa"] == [61055, 810]
+
+    async def test_km_angles_incomplete(
+        self,
+        gort: Gort,
+        api: SimulatedAPI,
+        redis_db: SimulatedRedis,
+        sent: SentCommands,
+        logs: LogRecorder,
+    ) -> None:
+        """If a fibre could not be observed the angle is repeated the next time."""
+
+        api.set_night(SUNSET - 0.5)
+        for spec in ["sp1", "sp2", "sp3"]:
+            sent.fail(f"lvmscp.{spec} expose", times=2)
+        await gort.execute_recipe("twilight_flats", km_angles=[-98.8])
+        assert "gort:calibrations:km_angles" not in redis_db.data
+        assert "Only 11/12 fibres were observed." in logs
 
     async def test_dome_closed(self, gort: Gort, lvm: SimulatedLVM) -> None:
         lvm.dome = {"CLOSED"}

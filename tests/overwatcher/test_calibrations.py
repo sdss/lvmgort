@@ -18,6 +18,7 @@ from gort.exceptions import GortError
 from gort.overwatcher.calibrations import (
     CalibrationModel,
     CalibrationSchedule,
+    CalibrationsOverwatcher,
     CalibrationState,
 )
 from gort.recipes.calibrations import ExposureTimeTooLong
@@ -164,6 +165,29 @@ class TestSchedule:
         assert (
             "Error updating calibrations schedule: calibrations file is badly" in logs
         )
+
+    async def test_file_from_config(
+        self, ready: Overwatcher, tmp_path: pathlib.Path
+    ) -> None:
+        """The file in the configuration replaces the default one."""
+
+        default = CalibrationsOverwatcher(ready).cals_file
+        assert str(default).endswith("etc/calibrations.yaml")
+
+        file = tmp_path / "cals.yaml"
+        file.write_text(
+            "- {name: a, recipe: twilight_flats, min_start_time: 0, "
+            "time_mode: secs_after_sunset, extra_args: {km_angles: [-128.8, 96.2]}}"
+        )
+        ready.config["overwatcher"]["calibrations_file"] = str(file)
+
+        cals = CalibrationsOverwatcher(ready)
+        await cals.reset()
+        (cal,) = cals.schedule.calibrations
+        assert cal.model.extra_args == {"km_angles": [-128.8, 96.2]}
+
+        # A file passed explicitly has priority.
+        assert CalibrationsOverwatcher(ready, default).cals_file == default
 
     async def test_update_on_init(self, ready: Overwatcher) -> None:
         schedule = CalibrationSchedule(ready.calibrations, [calibration()])

@@ -22,12 +22,22 @@ from sdsstools.time import get_sjd
 
 from gort.enums import ErrorCode, Event
 from gort.exceptions import GortError
-from gort.tools import decap, get_ephemeris_summary, redis_client_sync
+from gort.tools import (
+    decap,
+    get_ephemeris_summary,
+    redis_client_sync,
+    run_in_executor,
+)
+from gort.transforms import km_angle_to_pa
 
 from .base import BaseRecipe
 
 
 __all__ = ["BiasSequence", "LongTermCalibrations", "QuickCals", "TwilightFlats"]
+
+
+#: Redis key with the list of k-mirror angles for which flats have been taken.
+KM_ANGLES_KEY = "gort:calibrations:km_angles"
 
 
 class ExposureTimeTooLong(GortError):
@@ -100,6 +110,57 @@ def set_pa_position(pa: float):
             redis.json().set(key, "$", [current_mjd, pa])
     except Exception as err:
         warnings.warn(f"Failed setting {key!r} in Redis: {err}.")
+
+
+def get_next_km_angle(km_angles: Sequence[float]) -> float | None:
+    """Returns the first k-mirror angle for which twilight flats have not been taken.
+
+    Parameters
+    ----------
+    km_angles
+        The list of mechanical angles of the k-mirror, in degrees.
+
+    Returns
+    -------
+    km_angle
+        The next angle, or :obj:`None` if all of them have been taken or if it is not
+        possible to know which ones have been.
+
+    """
+
+    try:
+        with redis_client_sync() as redis:
+            done = redis.json().get(KM_ANGLES_KEY) or []
+            assert isinstance(done, list)
+    except Exception as err:
+        warnings.warn(
+            f"Failed retrieving {KM_ANGLES_KEY!r} from Redis: {err}. "
+            "Ignoring the k-mirror angles."
+        )
+        return None
+
+    return next((float(angle) for angle in km_angles if angle not in done), None)
+
+
+def set_km_angle_done(km_angle: float):
+    """Records in Redis that the twilight flats for a k-mirror angle have been taken.
+
+    Parameters
+    ----------
+    km_angle
+        The mechanical angle of the k-mirror, in degrees.
+
+    """
+
+    try:
+        with redis_client_sync() as redis:
+            done = redis.json().get(KM_ANGLES_KEY) or []
+            assert isinstance(done, list)
+
+            if km_angle not in done:
+                redis.json().set(KM_ANGLES_KEY, "$", [*done, km_angle])
+    except Exception as err:
+        warnings.warn(f"Failed setting {KM_ANGLES_KEY!r} in Redis: {err}.")
 
 
 class QuickCals(BaseRecipe):
@@ -256,7 +317,8 @@ class TwilightFlats(BaseRecipe):
         wait: bool = True,
         start_fibre: int | None = None,
         secondary: bool = False,
-        pa: float | None = None,
+        pa: float | Literal["auto"] | None = None,
+        km_angles: Sequence[float] | None = None,
     ):
         """Takes a sequence of twilight flats.
 
@@ -265,6 +327,24 @@ class TwilightFlats(BaseRecipe):
         If the exposure of a fibre fails it is repeated once, before moving to the next.
 
         Based on K. Kreckel's code.
+
+        Parameters
+        ----------
+        wait
+            Whether to wait until it is possible to take the flats.
+        start_fibre
+            The first fibre to observe. By default, a random one.
+        secondary
+            Use the secondary mask positions.
+        pa
+            The position angle at which to set the k-mirrors. With ``auto``, uses the
+            last one plus 30 degrees. If :obj:`None`, does not move the k-mirrors.
+        km_angles
+            A list of mechanical angles of the k-mirrors, in degrees. Each time the
+            recipe runs it uses the first one that has not been completed, instead of
+            ``pa``. An angle is completed when the 12 fibres have been observed. After
+            all the angles have been completed, ``pa`` is used. This allows to reach
+            angles that are not accessible with ``pa``, which only covers half a turn.
 
         """
 
@@ -327,9 +407,21 @@ class TwilightFlats(BaseRecipe):
             altaz_tracking=False,
         )
 
-        # Move the k-mirrors to the specified position angle if provided.
+        # Move the k-mirrors to the specified mechanical or position angle if provided.
         save_pa = False
-        if pa is not None:
+        km_angle = get_next_km_angle(km_angles) if km_angles else None
+        km_pas: dict[str, float | None] = {}
+        if km_angle is not None:
+            pa = None
+
+            self.gort.log.info(f"Moving k-mirrors to {km_angle:.1f} deg (mechanical).")
+            await asyncio.gather(
+                self.gort.telescopes.sci.km.move(km_angle),
+                self.gort.telescopes.skye.km.move(km_angle),
+                self.gort.telescopes.skyw.km.move(km_angle),
+            )
+            km_pas = await self.get_equivalent_pas(km_angle)
+        elif pa is not None:
             if pa == "auto":
                 pa = get_pa_position(offset=30.0)
                 save_pa = True
@@ -343,6 +435,7 @@ class TwilightFlats(BaseRecipe):
         await self.goto_fibre_position(n_fibre, secondary=secondary)
 
         n_observed: int = 0  # Successful exposures.
+        fibres_observed: set[int] = set()
         n_finished: int = 0  # Fibres observed or that failed twice.
         is_retry: bool = False
         total_fibres: int = 12
@@ -448,12 +541,13 @@ class TwilightFlats(BaseRecipe):
                     tel_status = await telescope.status()
                     ra = tel_status["ra_j2000_hours"] * 15.0
                     dec = tel_status["dec_j2000_degs"]
+                    tel_pa = km_pas.get(telescope.name, pa)
                     tel_headers.update(
                         {
                             f"PO{tel_name}RA": round(ra, 6),
                             f"PO{tel_name}DE": round(dec, 6),
-                            f"PO{tel_name}PA": round(pa, 4)
-                            if pa is not None and tel_name != "SPEC"
+                            f"PO{tel_name}PA": round(tel_pa, 4)
+                            if tel_pa is not None and tel_name != "SPEC"
                             else None,
                         }
                     )
@@ -493,6 +587,7 @@ class TwilightFlats(BaseRecipe):
 
             else:
                 n_observed += 1
+                fibres_observed.add(n_fibre)
 
             is_retry = False
 
@@ -517,6 +612,43 @@ class TwilightFlats(BaseRecipe):
 
         if save_pa and pa is not None:
             set_pa_position(pa)
+
+        if km_angle is not None:
+            if len(fibres_observed) == total_fibres:
+                set_km_angle_done(km_angle)
+            else:
+                self.gort.log.warning(
+                    f"Only {len(fibres_observed)}/{total_fibres} fibres were observed. "
+                    f"The k-mirror angle {km_angle:.1f} deg will be repeated."
+                )
+
+    async def get_equivalent_pas(self, km_angle: float) -> dict[str, float | None]:
+        """Returns the position angle of each telescope for a k-mirror angle.
+
+        These are only used for the headers, so an error does not stop the flats.
+
+        """
+
+        home_offsets = self.gort.config["telescopes"]["kmirror"].get("home_offset", {})
+
+        pas: dict[str, float | None] = {}
+        for name in ["sci", "skye", "skyw"]:
+            try:
+                status = await self.gort.telescopes[name].status()
+                pas[name] = await run_in_executor(
+                    km_angle_to_pa,
+                    km_angle,
+                    status["ra_j2000_hours"] * 15.0,
+                    status["dec_j2000_degs"],
+                    home_offset=home_offsets.get(name, 135.0),
+                )
+            except Exception as err:
+                pas[name] = None
+                self.gort.log.warning(
+                    f"Cannot calculate the position angle of {name}: {decap(err)}"
+                )
+
+        return pas
 
     async def goto_fibre_position(self, n_fibre: int, secondary: bool = False):
         """Moves the mask to a fibre position."""

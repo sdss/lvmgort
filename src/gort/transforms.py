@@ -31,6 +31,7 @@ __all__ = [
     "calculate_position_angle",
     "fibre_slew_coordinates",
     "fibre_to_master_frame",
+    "km_angle_to_pa",
     "offset_to_master_frame_pixel",
     "radec_sexagesimal_to_decimal",
     "read_fibermap",
@@ -425,6 +426,49 @@ def calculate_field_angle(
     target = astropy.coordinates.SkyCoord(ra=ra, dec=dec, unit="deg", frame="icrs")
 
     return siderostat.field_angle(target, time=obstime)
+
+
+def km_angle_to_pa(
+    km_angle: float,
+    ra: float,
+    dec: float,
+    home_offset: float = 135.0,
+    obstime: str | astropy.time.Time | None = None,
+) -> float:
+    """Returns the position angle equivalent to a mechanical angle of the k-mirror.
+
+    This is the inverse of the calculation that the k-mirror actor does when it slews
+    to a set of coordinates with ``offset_angle=-pa``. Note that two k-mirror angles
+    separated by 180 degrees have the same position angle.
+
+    Parameters
+    ----------
+    km_angle
+        The mechanical angle of the k-mirror, in degrees.
+    ra
+        The RA to which the telescope is pointing, in degrees.
+    dec
+        The Dec to which the telescope is pointing, in degrees.
+    home_offset
+        The angle between the home position of the k-mirror and the position in which
+        its middle mirror is up, in degrees.
+    obstime
+        The time of the observation. By default, the current time.
+
+    Returns
+    -------
+    pa
+        The position angle, in the range 0 to 360 degrees.
+
+    """
+
+    # The actor reports the position with respect to the nominal home offset.
+    NOMINAL_HOME_OFFSET = 135.0
+
+    field_angle = calculate_field_angle(ra, dec, obstime=obstime)
+    pa = 2 * (home_offset - NOMINAL_HOME_OFFSET - km_angle) - 180 - field_angle
+
+    return float(pa % 360)
 
 
 def wrap_pa_hex(pa: float):

@@ -1,5 +1,12 @@
 # Changelog
 
+## Next release
+
+### 🚀 New
+
+* Add option `km_angles` to the `twilight_flats` recipe to take flats at a list of mechanical angles of the K-mirrors, one each time the recipe runs, after which it goes back to using `pa`. The `PO<TEL>PA` headers have the equivalent position angle.
+* Add the configuration option `overwatcher.calibrations_file` to replace the default calibrations schedule of the Overwatcher.
+
 ## 2.0.0a1 - December 26, 2026
 
 ### 💥 Breaking changes

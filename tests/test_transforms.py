@@ -23,6 +23,7 @@ from gort.transforms import (
     calculate_position_angle,
     fibre_slew_coordinates,
     fibre_to_master_frame,
+    km_angle_to_pa,
     offset_to_master_frame_pixel,
     radec_sexagesimal_to_decimal,
     read_fibermap,
@@ -31,8 +32,30 @@ from gort.transforms import (
 )
 
 
+#: K-mirror angles calculated with ``lvmtipo`` for a position angle, at alt=40, az=270.
+KM_ANGLES = [
+    *[(-8.88, 134.58, 0), (-38.88, 134.58, 60), (81.12, 134.58, 180)],
+    *[(-9.08, 134.3838, 0), (-8.87, 134.5934, 0)],
+    # Half a turn from the ones for that position angle.
+    *[(-128.88, 134.58, 240), (126.12, 134.58, 90)],
+]
+
 OBSTIME = "2026-01-15T03:00:00"
 FIELD_ANGLES = [-73.0200, -78.6634, -67.7399]
+
+
+@pytest.mark.parametrize("km_angle, home_offset, pa", KM_ANGLES)
+def test_km_angle_to_pa(km_angle: float, home_offset: float, pa: float) -> None:
+    time = astropy.time.Time("2026-12-28T23:55:00")
+    site = astropy.coordinates.EarthLocation.from_geodetic(**config["site"])
+    altaz = astropy.coordinates.SkyCoord(
+        alt=40, az=270, unit="deg", frame="altaz", obstime=time, location=site
+    )
+    ra, dec = map(float, altaz.icrs.to_string("decimal", precision=6).split())  # ty: ignore
+
+    result = km_angle_to_pa(km_angle, ra, dec, home_offset=home_offset, obstime=time)
+    assert 0 <= result < 360
+    assert (result - pa + 180) % 360 - 180 == pytest.approx(0, abs=0.1)
 
 
 class TestFibermap:

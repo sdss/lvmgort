@@ -590,7 +590,10 @@ class CalibrationsOverwatcher(OverwatcherModule):
         super().__init__(overwatcher)
 
         self._default_cals_file = ETC_DIR / "calibrations.yaml"
-        self.cals_file = pathlib.Path(cals_file or self._default_cals_file)
+
+        # The file passed takes precedence over the one in the configuration.
+        cals_file = cals_file or overwatcher.config["overwatcher.calibrations_file"]
+        self.cals_file = pathlib.Path(cals_file or self._default_cals_file).expanduser()
 
         self.schedule = CalibrationSchedule(self, self.cals_file, update=False)
 
