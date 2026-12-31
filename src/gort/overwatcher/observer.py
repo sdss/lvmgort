@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from time import time
 
-from typing import ClassVar, TypedDict, cast
+from typing import ClassVar, NotRequired, TypedDict, cast
 
 from lvmopstools.retrier import Retrier
 
@@ -44,6 +44,7 @@ class ObserverRedisDict(TypedDict):
     """Datamodel for the observer data stored in Redis."""
 
     focused: bool
+    night_darks: NotRequired[bool]
 
 
 class CancelObserveLoopError(GortError):
@@ -116,6 +117,7 @@ class ObserverOverwatcher(OverwatcherModule):
 
         self.focusing: bool = False
         self.mjd_focus: bool = False  # Have we focus at least once this MJD
+        self.night_darks: bool = False  # Have we taken AG darks at night this MJD
 
         self._starting_observations: bool = False
         self._cancelling: bool = False
@@ -137,6 +139,7 @@ class ObserverOverwatcher(OverwatcherModule):
 
                 if observer_data is None:
                     self.mjd_focus = False
+                    self.night_darks = False
                     redis.json().set(
                         f"overwatcher:observer:{sjd}",
                         "$",
@@ -144,10 +147,12 @@ class ObserverOverwatcher(OverwatcherModule):
                     )
                 else:
                     self.mjd_focus = observer_data.get("focused", False)
+                    self.night_darks = observer_data.get("night_darks", False)
 
         else:
             self.log.warning("Cannot get SJD from ephemeris. Assuming focus not done.")
             self.mjd_focus = False
+            self.night_darks = False
 
     @property
     def is_observing(self) -> bool:
@@ -210,6 +215,7 @@ class ObserverOverwatcher(OverwatcherModule):
                 self._starting_observations = True
                 await self.notify("Running the start-up sequence and opening the dome.")
                 await self.overwatcher.startup()
+                self._set_night_darks()  # The startup recipe takes AG darks.
             except Exception:
                 # If the dome failed to open that will disable the
                 # Overwatcher and prevent the startup to run again.
@@ -376,6 +382,12 @@ class ObserverOverwatcher(OverwatcherModule):
                 await asyncio.sleep(time_to_twilight)
 
         await self.gort.cleanup(readout=True)
+
+        # If the dome was already open the startup did not run, and the last AG darks
+        # may be the ones taken before sunset, which are affected by daylight.
+        if not self.night_darks and not self.is_cancelling:
+            await self.take_night_darks()
+
         observer = self.gort.observer
 
         n_tile_positions = 0
@@ -554,6 +566,48 @@ class ObserverOverwatcher(OverwatcherModule):
         focus_age = focus_info["reference_focus"]["age"]
 
         return self.mjd_focus is False or focus_age is None or focus_age > focus_every
+
+    async def take_night_darks(self) -> bool:
+        """Takes AG darks when the startup, which normally takes them, did not run.
+
+        If it fails, warns and returns :obj:`False`. The observations continue with
+        the previous darks, and it tries again the next time that the loop starts.
+
+        """
+
+        try:
+            await self.notify("No AG darks have been taken tonight. Taking them now.")
+            await self.gort.guiders.take_darks()
+        except Exception as err:
+            await self.notify(
+                f"Failed to take AG darks: {decap(err, add_period=True)} "
+                "Continuing with the previous ones.",
+                level="warning",
+            )
+            return False
+
+        self._set_night_darks()
+
+        return True
+
+    def _set_night_darks(self):
+        """Records that AG darks have been taken at night this MJD."""
+
+        if self.night_darks:
+            return
+
+        self.night_darks = True
+
+        try:
+            with redis_client_sync() as redis:
+                if (sjd := self.overwatcher.ephemeris.sjd) is not None:
+                    redis.json().set(
+                        f"overwatcher:observer:{sjd}",
+                        "$.night_darks",
+                        True,
+                    )
+        except Exception as err:
+            self.log.error(f"Failed to update Redis with AG darks: {decap(err)}")
 
     async def focus_sweep(self):
         """Performs a focus sweep.

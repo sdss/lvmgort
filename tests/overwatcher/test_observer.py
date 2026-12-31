@@ -135,8 +135,9 @@ class TestStart:
         dome_open: None,
         lvm: SimulatedLVM,
     ) -> None:
-        """If the dome is open the startup is not needed."""
+        """If the dome is open and there are darks the startup is not needed."""
 
+        ready.observer.night_darks = True
         await clock.advance(100)
         assert len(tiles) == 1
         assert not any(motor["homed"] for motor in lvm.motors.values())
@@ -884,6 +885,87 @@ class TestFocus:
 
         assert len(sent.matching("guider focus -")) == 4
         assert len(tiles) == 1
+
+
+class TestNightDarks:
+    """The AG darks taken before sunset are not used to guide."""
+
+    async def test_startup(
+        self,
+        ready: Overwatcher,
+        monitor: None,
+        tiles: Tiles,
+        sent: SentCommands,
+        clock: Clock,
+        redis_db: SimulatedRedis,
+    ) -> None:
+        """The startup takes the darks. They are not repeated."""
+
+        await ready.observer.reset()
+        await clock.advance(2000)
+
+        assert len(tiles) > 0
+        assert len(sent.matching('guider expose -f "dark"')) == 4
+        assert redis_db.data["overwatcher:observer:61055"]["night_darks"]
+
+    async def test_dome_open(
+        self,
+        ready: Overwatcher,
+        monitor: None,
+        tiles: Tiles,
+        sent: SentCommands,
+        clock: Clock,
+        dome_open: None,
+        notifications: Notifications,
+    ) -> None:
+        """Without the startup, the loop takes the darks, but only once."""
+
+        await ready.observer.reset()
+        await clock.advance(200)
+
+        assert len(tiles) == 1
+        assert len(sent.matching('guider expose -f "dark"')) == 4
+        assert any("Taking them now." in message for message in notifications)
+
+        # The loop starts again. It also remembers it if the Overwatcher restarts.
+        await ready.observer.stop_observing(immediate=True)
+        ready.observer.night_darks = False
+        await ready.observer.reset()
+        assert ready.observer.night_darks
+
+        await clock.advance(200)
+        assert len(tiles) == 2
+        assert len(sent.matching('guider expose -f "dark"')) == 4
+
+    async def test_fails(
+        self,
+        ready: Overwatcher,
+        monitor: None,
+        tiles: Tiles,
+        sent: SentCommands,
+        clock: Clock,
+        dome_open: None,
+        notifications: Notifications,
+    ) -> None:
+        """It continues observing, and tries again when the loop restarts."""
+
+        sent.fail('lvm.sci.guider expose -f "dark"')
+        await clock.advance(200)
+
+        assert len(tiles) == 1
+        assert not ready.observer.night_darks
+        assert any(
+            message.startswith("WARNING Failed to take AG darks")
+            for message in notifications
+        )
+
+    async def test_redis_down(
+        self, ready: Overwatcher, redis_db: SimulatedRedis, logs: LogRecorder
+    ) -> None:
+        redis_db.down = True
+        assert await ready.observer.take_night_darks()
+        assert ready.observer.night_darks
+        assert "Failed to update Redis with AG darks" in logs
 
 
 async def test_reset_without_sjd(

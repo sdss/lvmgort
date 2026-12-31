@@ -9,6 +9,7 @@
 
 ### 🔧 Fixed
 
+* Take AG darks before observing if the dome was already open when the Overwatcher starts observing for the first time in the night. The startup does not run in that case, and the guiders used the darks taken before sunset, which are affected by daylight.
 * Slew the K-mirrors to the equivalent angle, 360 degrees away on the sky, when the requested one is outside the limits of the motor. This made the quick cals fail at some position angles.
 * Do not shut down repeatedly if the enclosure door is open during daytime with the dome open and the Overwatcher disabled. The Overwatcher now only notifies it once, and the safety monitor does not try to close the dome unless there are other alerts.
 
