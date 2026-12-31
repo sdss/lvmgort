@@ -142,9 +142,9 @@ class TestObserveTile:
             "lvm.sci.guider stop",
         ]
 
-        # The K-mirror and the guider use -PA. The former stops 1.5 degrees before.
+        # The K-mirror and the guider use -PA. The former stops 3.8 degrees before.
         slew = next(cmd for cmd in sent.matching("slewStart") if "sci" in cmd)
-        assert "-11.5" in slew
+        assert "-13.8" in slew
         assert lvm.guiding["sci"]["pa"] == -10
         assert lvm.guiding["sci"]["guide_tolerance"] == 2
         assert lvm.guiding["skye"]["guide_tolerance"] == 3

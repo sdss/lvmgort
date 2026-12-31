@@ -7,6 +7,10 @@
 * Add option `km_angles` to the `twilight_flats` recipe to take flats at a list of mechanical angles of the K-mirrors, one each time the recipe runs, after which it goes back to using `pa`. The `PO<TEL>PA` headers have the equivalent position angle.
 * Add the configuration option `overwatcher.calibrations_file` to replace the default calibrations schedule of the Overwatcher.
 
+### ✨ Improved
+
+* Stop the science K-mirror 3.8 degrees, instead of 1.5, before the requested position angle when slewing. The guider can only apply positive rotations and, with the current pointing, most fields needed a negative one and were observed without correcting the position angle.
+
 ### 🔧 Fixed
 
 * Take AG darks before observing if the dome was already open when the Overwatcher starts observing for the first time in the night. The startup does not run in that case, and the guiders used the darks taken before sunset, which are affected by daylight.

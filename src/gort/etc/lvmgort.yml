@@ -38,8 +38,8 @@ telescopes:
   kmirror:
     seg_time: 1
     seg_min_num: 3
-    stop_degs_before:
-      sci: 1.5
+    stop_degs_before: # degrees. The guider can only correct positive rotations, up to max_rot_correction
+      sci: 3.8
     home_offset: # degrees. Must match HOME_OFFSET in the lvmtan configuration
       sci: 134.58
       skye: 134.3838
