@@ -44,6 +44,8 @@ telescopes:
       sci: 134.58
       skye: 134.3838
       skyw: 134.5934
+    limits: [0, 4868000] # steps. Must match TRAVELRANGE in the lvmtan configuration
+    limits_margin: 0.5 # Mechanical degrees to keep from the limits when slewing
   pointing_offsets:
     sci: [0, 0]
     skye: [0, 0]

@@ -35,6 +35,7 @@ __all__ = [
     "offset_to_master_frame_pixel",
     "radec_sexagesimal_to_decimal",
     "read_fibermap",
+    "wrap_km_offset_angle",
     "wrap_pa_hex",
     "xy_to_radec_offset",
 ]
@@ -469,6 +470,67 @@ def km_angle_to_pa(
     pa = 2 * (home_offset - NOMINAL_HOME_OFFSET - km_angle) - 180 - field_angle
 
     return float(pa % 360)
+
+
+def wrap_km_offset_angle(
+    offset_angle: float,
+    ra: float,
+    dec: float,
+    limits: tuple[float, float],
+    home_offset: float = 135.0,
+    margin: float = 0.0,
+    obstime: str | astropy.time.Time | None = None,
+) -> float:
+    """Wraps the offset angle of a k-mirror slew to keep it inside the motor limits.
+
+    The k-mirror actor moves to the position closest to the middle mirror being up, and
+    then applies the offset without checking the limits. Adding or subtracting 360
+    degrees to the offset rotates the k-mirror half a turn, which does not change the
+    orientation of the field.
+
+    Parameters
+    ----------
+    offset_angle
+        The derotation offset that would be sent to the actor, in degrees on the sky.
+    ra
+        The RA to which the k-mirror will slew, in degrees.
+    dec
+        The Dec to which the k-mirror will slew, in degrees.
+    limits
+        The minimum and maximum positions of the motor, in steps.
+    home_offset
+        The angle between the home position of the k-mirror and the position in which
+        its middle mirror is up, in degrees.
+    margin
+        The distance to keep from the limits, in mechanical degrees.
+    obstime
+        The time of the observation. By default, the current time.
+
+    Returns
+    -------
+    offset_angle
+        The input offset if it can be reached. Otherwise the equivalent one that can
+        be or, if there is none, the input offset.
+
+    """
+
+    NOMINAL_HOME_OFFSET = 135.0
+    STEPS_PER_DEGREE = 18000
+
+    # Mechanical angle without offset. The actor uses the one of the two possible
+    # angles, separated by half a turn, that is closest to its nominal start position.
+    start = home_offset - NOMINAL_HOME_OFFSET
+    km_angle = (180 + calculate_field_angle(ra, dec, obstime=obstime)) / 2
+    km_angle = (km_angle - start + 90) % 180 - 90 + start
+
+    for angle in [offset_angle, offset_angle + 360, offset_angle - 360]:
+        # The sky rotates twice as fast as the k-mirror.
+        steps = (home_offset - km_angle + angle / 2) * STEPS_PER_DEGREE
+        margin_steps = margin * STEPS_PER_DEGREE
+        if limits[0] + margin_steps <= steps <= limits[1] - margin_steps:
+            return angle
+
+    return offset_angle
 
 
 def wrap_pa_hex(pa: float):

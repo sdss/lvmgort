@@ -21,7 +21,13 @@ from lvmopstools.retrier import Retrier
 from gort.devices.core import GortDevice, GortDeviceSet
 from gort.enums import Event
 from gort.exceptions import ErrorCode, GortTelescopeError
-from gort.tools import angular_separation, kubernetes_restart_deployment
+from gort.tools import (
+    angular_separation,
+    decap,
+    kubernetes_restart_deployment,
+    run_in_executor,
+)
+from gort.transforms import wrap_km_offset_angle
 
 
 if TYPE_CHECKING:
@@ -218,7 +224,9 @@ class KMirror(MoTanDevice):
             determined from the current telescope position.
         offset_angle
             Derotation offset in degrees. This value is converted to the
-            -180 to 180 deg range before sending it to the k-mirror.
+            -180 to 180 deg range before sending it to the k-mirror, unless that
+            would move the k-mirror outside its limits. In that case it uses the
+            equivalent angle that can be reached.
         stop_degs_before
             Number of degrees to stop before reaching the desired position
             angle. This has the effect of actually slewing to
@@ -265,18 +273,60 @@ class KMirror(MoTanDevice):
         if abs(stop_degs_before) > 0:
             self.write_to_log(f"Using stop_degs_before={stop_degs_before}.")
 
+        offset_angle = await self._wrap_offset_angle(
+            offset_angle - stop_degs_before,
+            ra,
+            dec,
+        )
+
         await self.run_command(
             "slewStart",
             ra / 15.0,
             dec,
             seg_time=self.gort.config["telescopes"]["kmirror"]["seg_time"],
             seg_min_num=self.gort.config["telescopes"]["kmirror"]["seg_min_num"],
-            offset_angle=offset_angle - stop_degs_before,
+            offset_angle=offset_angle,
             timeout=self.timeouts["slewStart"],
         )
 
         if not track:
             await self.stop()
+
+    async def _wrap_offset_angle(self, offset_angle: float, ra: float, dec: float):
+        """Returns an equivalent offset angle inside the limits of the k-mirror.
+
+        If the position cannot be calculated returns the same angle. That is safe
+        because the actor does not move the k-mirror outside its limits.
+
+        """
+
+        config = self.gort.config["telescopes"]["kmirror"]
+
+        try:
+            wrapped = await run_in_executor(
+                wrap_km_offset_angle,
+                offset_angle,
+                ra,
+                dec,
+                limits=config["limits"],
+                home_offset=config["home_offset"][self.telescope_name],
+                margin=config["limits_margin"],
+            )
+        except Exception as err:
+            self.write_to_log(
+                f"Cannot check the limits of the k-mirror: {decap(err)}",
+                level="warning",
+            )
+            return offset_angle
+
+        if wrapped != offset_angle:
+            self.write_to_log(
+                f"Offset angle {offset_angle:.3f} is outside the k-mirror limits. "
+                f"Using {wrapped:.3f}.",
+                level="info",
+            )
+
+        return wrapped
 
 
 class Focuser(MoTanDevice):

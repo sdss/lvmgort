@@ -27,6 +27,7 @@ from gort.transforms import (
     offset_to_master_frame_pixel,
     radec_sexagesimal_to_decimal,
     read_fibermap,
+    wrap_km_offset_angle,
     wrap_pa_hex,
     xy_to_radec_offset,
 )
@@ -56,6 +57,82 @@ def test_km_angle_to_pa(km_angle: float, home_offset: float, pa: float) -> None:
     result = km_angle_to_pa(km_angle, ra, dec, home_offset=home_offset, obstime=time)
     assert 0 <= result < 360
     assert (result - pa + 180) % 360 - 180 == pytest.approx(0, abs=0.1)
+
+
+#: Slews in the logs. All the ones at -120 and -150 failed because of the limits.
+KM_SLEWS = [
+    *[("skyw", 87.485723, -26.969997, "2026-12-30T00:22:08", -120, 240)],
+    *[("skyw", 213.3636, -26.837097, "2026-12-30T08:44:42", -120, 240)],
+    *[("skyw", 86.452227, -26.972615, "2026-12-29T00:21:57", -90, -90)],
+    *[("sci", 357.661119, -40.208153, "2026-11-10T00:01:32", -150, 210)],
+    *[("sci", 52.163199, -40.150723, "2026-12-30T00:21:57", -120, -120)],
+    *[("skye", 329.075362, -20.080792, "2026-12-30T00:22:03", -120, -120)],
+]
+
+
+class TestWrapKMOffsetAngle:
+    @pytest.mark.parametrize("name, ra, dec, obstime, offset, expected", KM_SLEWS)
+    def test_logs(
+        self,
+        name: str,
+        ra: float,
+        dec: float,
+        obstime: str,
+        offset: float,
+        expected: float,
+    ) -> None:
+        """Only changes the offsets that the k-mirror could not reach."""
+
+        km_config = config["telescopes"]["kmirror"]
+        result = wrap_km_offset_angle(
+            offset,
+            ra,
+            dec,
+            limits=km_config["limits"],
+            home_offset=km_config["home_offset"][name],
+            margin=km_config["limits_margin"],
+            obstime=obstime,
+        )
+        assert result == expected
+
+    def test_position(self) -> None:
+        """The position matches the one in the logs, minus 300 steps of backlash."""
+
+        position = -180003 + 300
+
+        def wrap(limits: tuple[float, float]) -> float:
+            return wrap_km_offset_angle(
+                -120,
+                87.485723,
+                -26.969997,
+                limits=limits,
+                home_offset=134.5934,
+                obstime="2026-12-30T00:22:08",
+            )
+
+        assert wrap((position - 50, 4868000)) == -120
+        assert wrap((position + 50, 4868000)) == 240
+
+    @pytest.mark.parametrize(
+        "field_angle, offset, expected",
+        [(10, 60, 60), (10, 180, -180), (10, -180, -180), (-10, 180, 180)],
+    )
+    def test_upper_limit(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        field_angle: float,
+        offset: float,
+        expected: float,
+    ) -> None:
+        """Without offset the k-mirror is at -85 or 85 degrees."""
+
+        monkeypatch.setattr(
+            "gort.transforms.calculate_field_angle", lambda *_, **__: field_angle
+        )
+        assert wrap_km_offset_angle(offset, 0, 0, limits=(0, 4868000)) == expected
+
+    def test_unreachable(self) -> None:
+        assert wrap_km_offset_angle(10, 90, -30, limits=(0, 0)) == 10
 
 
 class TestFibermap:

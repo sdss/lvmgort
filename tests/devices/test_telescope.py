@@ -529,6 +529,54 @@ class TestKMirror:
         command = sent.matching("slewStart")[0]
         assert f"--offset_angle {sent_angle}" in command
 
+    @pytest.mark.parametrize(
+        "field_angle,sent_angle", [(-10, "238.5"), (-90, "-121.5")]
+    )
+    async def test_limits(
+        self,
+        sci: Telescope,
+        sent: SentCommands,
+        logs: LogRecorder,
+        monkeypatch: pytest.MonkeyPatch,
+        field_angle: float,
+        sent_angle: str,
+    ) -> None:
+        """Uses the equivalent angle, but only if the requested one is not reachable.
+
+        The limits are checked after applying ``stop_degs_before``.
+
+        """
+
+        monkeypatch.setattr(
+            "gort.transforms.calculate_field_angle", lambda *_, **__: field_angle
+        )
+
+        assert sci.km is not None
+        await sci.km.slew(15, 10, offset_angle=-120, stop_degs_before=1.5)
+        assert f"--offset_angle {sent_angle}" in sent.matching("slewStart")[0]
+        assert ("outside the k-mirror limits" in logs) == (sent_angle == "238.5")
+
+    async def test_limits_error(
+        self,
+        sci: Telescope,
+        sent: SentCommands,
+        logs: LogRecorder,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """If the position cannot be calculated, sends the requested angle."""
+
+        def calculate_field_angle(*_: Any, **__: Any) -> float:
+            raise ValueError("It failed.")
+
+        monkeypatch.setattr(
+            "gort.transforms.calculate_field_angle", calculate_field_angle
+        )
+
+        assert sci.km is not None
+        await sci.km.slew(15, 10, offset_angle=-120)
+        assert "--offset_angle -120" in sent.matching("slewStart")[0]
+        assert "WARNING (sci.km) Cannot check the limits of the k-mirror" in logs
+
     async def test_not_track(
         self, sci: Telescope, sent: SentCommands, lvm: SimulatedLVM
     ) -> None:
