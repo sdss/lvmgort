@@ -208,6 +208,81 @@ class TestMainTask:
         await clock.advance(400)
         assert "CLOSED" in lvm.dome
 
+    async def test_door_open_daytime(
+        self,
+        running: Overwatcher,
+        dome_open: None,
+        api: SimulatedAPI,
+        lvm: SimulatedLVM,
+        sent: SentCommands,
+        clock: Clock,
+        notifications: Notifications,
+    ) -> None:
+        """If disabled during the day, the door notifies once but does not shut down."""
+
+        await running.gort.enclosure.status()
+        running.state.enabled = False
+        api.set_night(12)
+        await running.ephemeris.update_ephemeris()
+        await clock.advance(10)
+
+        sent.clear()
+        api.alerts.update(door_alert=True, engineering_override=True)
+        # Longer than the time after which the safety module closes the dome.
+        await clock.advance(600)
+
+        assert running.state.alerts == ["DOOR", "ENGINEERING_OVERRIDE"]
+        assert notifications.matching("Triggering shutdown") == []
+        assert sent.matching("guider stop", "pwi", "dome close") == []
+        assert len(notifications.matching("door is open during daytime")) == 1
+
+        # It notifies again if the door is closed and opened.
+        api.alerts["door_alert"] = False
+        await clock.advance(60)
+        api.alerts["door_alert"] = True
+        await clock.advance(60)
+        assert len(notifications.matching("door is open during daytime")) == 2
+
+        # Any other alert is handled as usual.
+        api.alerts["rain"] = True
+        await clock.advance(120)
+        assert "CLOSED" in lvm.dome
+
+    @pytest.mark.parametrize(
+        "case", ["night", "enabled", "no_ephemeris", "old_ephemeris", "observing"]
+    )
+    async def test_door_open_shutdown(
+        self,
+        ready: Overwatcher,
+        dome_open: None,
+        api: SimulatedAPI,
+        shutdowns: list[tuple[Any, dict[str, Any]]],
+        monkeypatch: pytest.MonkeyPatch,
+        case: str,
+    ) -> None:
+        """In any other case the door causes a shutdown that does not move the dome."""
+
+        await ready.gort.enclosure.status()
+        ready.state.enabled = case == "enabled"
+        if case != "night":
+            api.set_night(12)
+        ephemeris = await ready.ephemeris.update_ephemeris()
+        if case == "no_ephemeris":
+            ready.ephemeris.ephemeris = None
+        elif case == "old_ephemeris":
+            ephemeris.SJD -= 1
+        elif case == "observing":
+            monkeypatch.setattr(ready.observer, "observe_loop", asyncio.Future())
+
+        api.alerts["door_alert"] = True
+        await ready.alerts.update_status()
+
+        main: Any = ready.tasks[0]
+        await main.handle_unsafe()
+
+        assert len(shutdowns) == 1
+        assert shutdowns[0][1]["close_dome"] is False
+
     async def test_e_stops(
         self,
         running: Overwatcher,

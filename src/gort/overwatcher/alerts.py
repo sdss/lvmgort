@@ -18,6 +18,7 @@ from httpx import TimeoutException
 from pydantic import BaseModel, Field
 
 from lvmopstools.utils import Trigger
+from sdsstools import get_sjd
 
 from gort.overwatcher.core import OverwatcherModule, OverwatcherModuleTask
 from gort.tools import decap, ensure_period, get_lvmapi_route
@@ -83,6 +84,9 @@ class ActiveAlert(enum.Flag):
 
     ALWAYS_CLOSE = HUMIDITY | DEW_POINT | WIND | RAIN
     NO_CLOSE = DOOR | E_STOPS
+
+    # Alerts that are reported but that do not make the conditions unsafe.
+    INFORMATIVE = CAMERA_TEMPERATURE | O2 | IDLE | ENGINEERING_OVERRIDE
 
 
 ACTIVE_ALARM_DESCRIPTIONS: dict[ActiveAlert, str] = {
@@ -297,6 +301,33 @@ class AlertsOverwatcher(OverwatcherModule):
             active_alerts |= ActiveAlert.ENGINEERING_OVERRIDE
 
         return is_safe, active_alerts
+
+    def is_daytime_door_alert(self, alerts: ActiveAlert) -> bool:
+        """Whether the only problem is that the door is open while people are working.
+
+        This requires that it is daytime and that the Overwatcher is disabled and not
+        observing or calibrating. In that case the dome can remain open.
+
+        """
+
+        ow = self.overwatcher
+
+        if alerts & ~ActiveAlert.INFORMATIVE != ActiveAlert.DOOR:
+            return False
+
+        if ow.state.enabled:
+            return False
+
+        if ow.observer.is_observing or ow.calibrations.is_calibrating():
+            return False
+
+        # Without the ephemeris for the current SJD we do not know if it is daytime.
+        # Do not use state.night, which is not updated if the main task is blocked.
+        ephemeris = ow.ephemeris.ephemeris
+        if ephemeris is None or ephemeris.SJD != get_sjd("LCO"):
+            return False
+
+        return not ow.ephemeris.is_night()
 
     async def notify_unavailable(self, err: Exception | str | None = None):
         """Sends a notification that alerts data is unavailable."""

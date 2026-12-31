@@ -10,6 +10,7 @@
 ### 🔧 Fixed
 
 * Slew the K-mirrors to the equivalent angle, 360 degrees away on the sky, when the requested one is outside the limits of the motor. This made the quick cals fail at some position angles.
+* Do not shut down repeatedly if the enclosure door is open during daytime with the dome open and the Overwatcher disabled. The Overwatcher now only notifies it once, and the safety monitor does not try to close the dome unless there are other alerts.
 
 ## 2.0.0a1 - December 26, 2026
 

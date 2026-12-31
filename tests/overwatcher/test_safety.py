@@ -109,6 +109,65 @@ async def test_engineering_mode(
     assert "CLOSED" in lvm.dome
 
 
+@pytest.mark.parametrize("change", ["wind", "enabled", "night", "no_data"])
+async def test_door_open_daytime(
+    monitor: Any,
+    ready: Overwatcher,
+    api: SimulatedAPI,
+    clock: Clock,
+    lvm: SimulatedLVM,
+    sent: SentCommands,
+    notifications: Notifications,
+    change: str,
+) -> None:
+    """If disabled during daytime, the door does not close the dome by itself."""
+
+    ready.state.enabled = False
+    api.set_night(12)
+    await ready.ephemeris.update_ephemeris()
+
+    api.alerts["door_alert"] = True
+    await clock.advance(1800)
+    assert sent.matching("dome close") == []
+    assert notifications == []
+
+    # As soon as something else changes the dome is closed, after the usual delay.
+    if change == "wind":
+        api.alerts["wind_alert"] = True
+    elif change == "enabled":
+        ready.state.enabled = True
+    elif change == "night":
+        api.set_night(2)
+        await ready.ephemeris.update_ephemeris()
+    else:
+        ready.alerts.alerts_data_unavailable = True
+        api.alerts["rain"] = None
+
+    await clock.advance(240)
+    assert sent.matching("dome close") == []
+    await clock.advance(240)
+    assert "CLOSED" in lvm.dome
+
+
+async def test_door_check_fails(
+    monitor: Any,
+    ready: Overwatcher,
+    api: SimulatedAPI,
+    clock: Clock,
+    lvm: SimulatedLVM,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If we cannot tell whether it is daytime, the dome is closed."""
+
+    def fail(alerts: Any) -> bool:
+        raise ValueError("It failed.")
+
+    monkeypatch.setattr(ready.alerts, "is_daytime_door_alert", fail)
+    api.alerts["door_alert"] = True
+    await clock.advance(480)
+    assert "CLOSED" in lvm.dome
+
+
 async def test_works_in_local_mode(
     monitor: Any, api: SimulatedAPI, clock: Clock, lvm: SimulatedLVM, sent: SentCommands
 ) -> None:

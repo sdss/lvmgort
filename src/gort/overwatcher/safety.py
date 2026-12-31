@@ -275,6 +275,14 @@ class SafetyMonitorTask(OverwatcherModuleTask["SafetyOverwatcher"]):
         if alerts & ActiveAlert.E_STOPS:
             is_safe = True
 
+        # Do not close the dome on people working in the enclosure during daytime. If
+        # this fails, the conditions are still unsafe.
+        try:
+            if self.overwatcher.alerts.is_daytime_door_alert(alerts):
+                is_safe = True
+        except Exception as err:
+            self.log.error(f"Error checking the door alert: {decap(err)}", exc_info=err)
+
         return is_safe, alerts
 
     async def get_dome_status(self) -> DomeStatus | None:

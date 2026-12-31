@@ -82,6 +82,7 @@ class OverwatcherMainTask(OverwatcherTask):
         super().__init__(overwatcher)
 
         self._pending_close_dome: bool = False
+        self._daytime_door_notified: bool = False
         self.last_loop_time: float = 0
 
     async def task(self):
@@ -131,7 +132,9 @@ class OverwatcherMainTask(OverwatcherTask):
                         cancel_safe_calibrations=False,
                     )
 
-                if not ow.state.safe:
+                if ow.state.safe:
+                    self._daytime_door_notified = False
+                else:
                     try:
                         await self.handle_unsafe()
                     except Exception as err:
@@ -213,6 +216,18 @@ class OverwatcherMainTask(OverwatcherTask):
                 level = "critical"
 
             await ow.notify(msg, level=level, min_time_between_repeat_notifications=600)
+            return
+
+        # Somebody is probably working in the enclosure. The shutdown would not close
+        # the dome, so it would run again in each loop, stopping the guiders and lamps.
+        if ow.alerts.is_daytime_door_alert(alerts_status):
+            if not dome_closed and not self._daytime_door_notified:
+                self._daytime_door_notified = True
+                await ow.notify(
+                    "The enclosure door is open during daytime and the dome is not "
+                    "closed. The Overwatcher is disabled and will not shut down.",
+                    level="warning",
+                )
             return
 
         is_raining = bool(alerts_status & ActiveAlert.RAIN)
